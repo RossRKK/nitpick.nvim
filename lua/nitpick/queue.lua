@@ -247,6 +247,7 @@ local lower = string.lower
 
 -- Review tiers, most pressing first: keeping a conversation moving beats starting one.
 local BACK_TO_YOU, NEEDS_YOU, YOUR_TEAM, WAITING = 1, 2, 3, 4
+M.TIER = { BACK_TO_YOU = BACK_TO_YOU, NEEDS_YOU = NEEDS_YOU, YOUR_TEAM = YOUR_TEAM, WAITING = WAITING }
 
 local whose_turn -- defined below its caller
 

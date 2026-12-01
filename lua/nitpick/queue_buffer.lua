@@ -1,7 +1,9 @@
--- The review queue as a read-only buffer (nitpick://queue<repo root>): the
--- PRs that need my review and my own PRs, each list by tier, most pressing
--- first, redrawn whenever the queue changes. <CR> opens a PR (setup's open),
--- gx opens it in the browser, <M-c> marks it replied to and <M-x> mutes it.
+-- The review queue as a read-only markdown buffer: the PRs that need my review
+-- and my own PRs, each list headed with its counts by tier, then its PRs by
+-- tier, most pressing first, each PR a few lines laid out the same way. Your
+-- team's PRs are only counted. Redrawn whenever the queue changes. <CR> opens
+-- a PR (setup's open), gx opens it in the browser, <M-c> marks it replied to
+-- and <M-x> mutes it.
 
 local queue = require("nitpick.queue")
 
@@ -12,7 +14,7 @@ local URI_PREFIX = "nitpick://queue"
 ---@alias nitpick.queue.List "items"|"mine"
 ---@alias nitpick.Chunk { [1]: string, [2]: string? } text and its highlight group
 
----@class nitpick.QueueRow a row the layout drew a PR on
+---@class nitpick.QueueRow a row the layout drew part of a PR on
 ---@field pr nitpick.queue.PR
 ---@field verdict nitpick.queue.Verdict
 ---@field list nitpick.queue.List
@@ -23,28 +25,37 @@ local URI_PREFIX = "nitpick://queue"
 ---@field rows table<integer, nitpick.QueueRow> row (1-based) -> the PR drawn there
 
 local LISTS = {
-  { list = "items", title = "Review queue", empty = "nothing needs your review", tiers = queue.TIERS, by_author = true },
-  { list = "mine", title = "My PRs", empty = "you have no open PRs here", tiers = queue.MINE_TIERS, by_author = false },
+  -- Your team's PRs only counted in the title: listed, they push what is on you down out of sight.
+  {
+    list = "items",
+    title = "Review queue",
+    empty = "nothing needs your review",
+    tiers = queue.TIERS,
+    by_author = true,
+    hidden = { [queue.TIER.YOUR_TEAM] = true },
+  },
+  { list = "mine", title = "My PRs", empty = "you have no open PRs here", tiers = queue.MINE_TIERS, by_author = false, hidden = {} },
 }
+
 
 ---@type fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict)
 local function default_open(pr)
   vim.ui.open(pr.url)
 end
 
----@type fun(pr: nitpick.queue.PR): nitpick.Chunk[]
-local function no_columns()
+---@type fun(pr: nitpick.queue.PR): nitpick.Chunk[][]
+local function no_details()
   return {}
 end
 
--- Setup's hooks: what <CR> does with a PR, and the columns drawn before its title.
-local open, columns = default_open, no_columns
+-- Setup's hooks: what <CR> does with a PR, and the lines drawn under each PR.
+local open, details = default_open, no_details
 
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
 local ns = vim.api.nvim_create_namespace("nitpick_queue")
 
-local width -- defined below its caller
+local KEYS = { "<CR>", "gx", "<M-c>", "<M-x>" }
 
 --- The buffer showing `dir`'s queue, made and drawn on first ask; nil outside a repo.
 ---@param dir string
@@ -62,14 +73,38 @@ function M.buffer(dir)
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_name(buf, name)
-  vim.bo[buf].filetype = "nitpick_queue"
+  vim.bo[buf].filetype = "markdown"
+  M.attach(buf, dir)
+  return buf
+end
+
+--- Make `buf` show `dir`'s queue, kept drawn as the queue changes, until detach().
+---@param buf integer
+---@param dir string
+function M.attach(buf, dir)
+  if states[buf] then
+    return
+  end
   states[buf] = { dir = dir, rows = {} }
+  local group = vim.api.nvim_create_augroup("nitpick_queue_" .. buf, { clear = true })
   vim.api.nvim_create_autocmd("BufWipeout", {
+    group = group,
     buffer = buf,
     callback = function()
       states[buf] = nil
     end,
   })
+  -- Each PR is laid out on its own lines: a wrapped one would break the layout.
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      vim.wo[0][0].wrap = false
+    end,
+  })
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    vim.wo[win][0].wrap = false
+  end
   local function map(lhs, action, desc)
     vim.keymap.set("n", lhs, function()
       local row = states[buf].rows[vim.fn.line(".")]
@@ -95,17 +130,37 @@ function M.buffer(dir)
     end
   end, "Mute the PR under the cursor until requested by name again")
   M.redraw(buf)
-  if not queue.cache[key] then
+  if not queue.cache[queue.key(dir) or ""] then
     queue.refresh(dir)
   end
-  return buf
+end
+
+--- Stop `buf` showing the queue: its keys and redraws go, its text stays for the caller to replace.
+---@param buf integer
+function M.detach(buf)
+  if not states[buf] then
+    return
+  end
+  states[buf] = nil
+  pcall(vim.api.nvim_del_augroup_by_name, "nitpick_queue_" .. buf)
+  for _, lhs in ipairs(KEYS) do
+    pcall(vim.keymap.del, "n", lhs, { buffer = buf })
+  end
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+end
+
+--- Whether `buf` shows a queue.
+---@param buf integer
+---@return boolean
+function M.attached(buf)
+  return states[buf] ~= nil
 end
 
 --- Draw `buf` from its repo's cached queue.
 ---@param buf integer
 function M.redraw(buf)
   local state = states[buf]
-  local layout = M.layout(queue.cache[queue.key(state.dir) or ""], vim.uv.now(), columns)
+  local layout = M.layout(queue.cache[queue.key(state.dir) or ""], vim.uv.now(), details)
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, layout.lines)
   vim.bo[buf].modifiable = false
@@ -118,13 +173,14 @@ function M.redraw(buf)
 end
 
 --- `entry` (a queue cache entry, nil before the first fetch) laid out as the
---- buffer shows it, as of `now` (vim.uv.now()), `columns_of` giving each PR's
---- columns before its title.
+--- buffer shows it, in markdown, as of `now` (vim.uv.now()): a `#` heading per
+--- list, a `##` per tier, a `###` per PR (its number and title) with its author
+--- and reason under it, then the lines `details_of` gives for it.
 ---@param entry nitpick.queue.Entry?
 ---@param now integer
----@param columns_of fun(pr: nitpick.queue.PR): nitpick.Chunk[]
+---@param details_of fun(pr: nitpick.queue.PR): nitpick.Chunk[][]
 ---@return nitpick.QueueLayout
-function M.layout(entry, now, columns_of)
+function M.layout(entry, now, details_of)
   local lines, highlights, rows = {}, {}, {}
   local function row(chunks)
     local text = ""
@@ -145,48 +201,61 @@ function M.layout(entry, now, columns_of)
     row({ { "Couldn't fetch the review queue: " .. entry.err, "DiagnosticError" } })
   end
   for _, spec in ipairs(LISTS) do
-    local items = entry[spec.list]
-    if items then
+    if entry[spec.list] then
+      local items = vim.tbl_filter(function(it)
+        return not spec.hidden[it.verdict.tier]
+      end, entry[spec.list])
       if #lines > 0 then
         row({})
       end
-      local title = { { spec.title, "Title" } }
+      row({ { "# " .. M.title(spec, entry) } })
       if spec.list == "items" and entry.repo then
-        title[2] = { ("  %s/%s \u{b7} %s"):format(entry.repo.owner, entry.repo.name, M.ago(now - entry.at)), "Comment" }
+        row({ { ("%s/%s \u{b7} fetched %s"):format(entry.repo.owner, entry.repo.name, M.ago(now - entry.at)), "Comment" } })
       end
-      row(title)
       if #items == 0 then
-        row({ { "  " .. spec.empty, "Comment" } })
-      end
-      -- Numbers and columns padded to the widest, so the titles line up.
-      local number_w, cols, cols_w = 0, {}, 0
-      for i, it in ipairs(items) do
-        number_w = math.max(number_w, #tostring(it.pr.number))
-        cols[i] = columns_of(it.pr)
-        cols_w = math.max(cols_w, width(cols[i]))
+        row({})
+        row({ { spec.empty, "Comment" } })
       end
       local tier
-      for i, it in ipairs(items) do
+      for _, it in ipairs(items) do
         if it.verdict.tier ~= tier then
           tier = it.verdict.tier
-          row({ { spec.tiers[tier].label, spec.tiers[tier].hl } })
+          row({})
+          row({ { "## " .. spec.tiers[tier].label } })
         end
-        local chunks = { { ("  #%-" .. number_w .. "d  "):format(it.pr.number), "Special" } }
-        vim.list_extend(chunks, cols[i])
-        if cols_w > 0 then
-          chunks[#chunks + 1] = { (" "):rep(cols_w - width(cols[i]) + 2) }
-        end
-        chunks[#chunks + 1] = { it.pr.title }
+        row({})
+        local first = #lines + 1
+        row({ { ("### #%d %s"):format(it.pr.number, it.pr.title) } })
+        local about = {}
         if spec.by_author then
-          chunks[#chunks + 1] = { "  @" .. it.pr.author, "Comment" }
+          about = { { "@" .. it.pr.author, "Identifier" }, { " \u{b7} ", "Comment" } }
         end
-        chunks[#chunks + 1] = { "  " .. it.verdict.reason, "Comment" }
-        row(chunks)
-        rows[#lines] = { pr = it.pr, verdict = it.verdict, list = spec.list }
+        about[#about + 1] = { it.verdict.reason, "Comment" }
+        row(about)
+        for _, detail in ipairs(details_of(it.pr)) do
+          row(detail)
+        end
+        for r = first, #lines do
+          rows[r] = { pr = it.pr, verdict = it.verdict, list = spec.list }
+        end
       end
     end
   end
   return { lines = lines, highlights = highlights, rows = rows }
+end
+
+--- A list's title: its name, then how many PRs are in each tier.
+---@param spec table one of LISTS
+---@param entry nitpick.queue.Entry
+---@return string
+function M.title(spec, entry)
+  local parts = { spec.title }
+  for tier, n in ipairs(queue.counts_of(entry, spec.list) or {}) do
+    if n > 0 then
+      parts[#parts + 1] = ("%d %s"):format(n, spec.tiers[tier].label)
+    end
+  end
+  return table.concat(parts, " \u{b7} ")
 end
 
 --- How long ago `ms` milliseconds is, roughly.
@@ -197,24 +266,13 @@ function M.ago(ms)
   return min < 1 and "just now" or ("%dm ago"):format(min)
 end
 
---- The display width of `chunks`.
----@param chunks nitpick.Chunk[]
----@return integer
-function width(chunks)
-  local w = 0
-  for _, c in ipairs(chunks) do
-    w = w + vim.fn.strdisplaywidth(c[1])
-  end
-  return w
-end
-
 --- Set the hooks and keep every queue buffer drawn as the queue changes.
----@param opts { open: (fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict))?, columns: (fun(pr: nitpick.queue.PR): nitpick.Chunk[])? }
+---@param opts { open: (fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict))?, details: (fun(pr: nitpick.queue.PR): nitpick.Chunk[][])? }
 ---   open     what <CR> does with a PR; defaults to opening it in the browser
----   columns  chunks drawn before each PR's title
+---   details  lines drawn under each PR's title and reason, such as its diff size
 function M.setup(opts)
   open = opts.open or default_open
-  columns = opts.columns or no_columns
+  details = opts.details or no_details
   vim.api.nvim_create_autocmd("User", {
     group = vim.api.nvim_create_augroup("nitpick_queue_buffer", { clear = true }),
     pattern = "NitpickQueueChanged",
