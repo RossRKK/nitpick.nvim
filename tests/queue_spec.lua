@@ -131,6 +131,7 @@ describe("queue.classify", function()
       user_requests = { "me" },
       team_requests = { "acme/platform" },
       reviews = {},
+      activity = {},
       files = { "svc/main.go" },
     }, over or {})
   end
@@ -142,12 +143,12 @@ describe("queue.classify", function()
 
   it("needs me when named and nobody on my team has approved", function()
     local v = rq.classify(pr(), ctx())
-    assert.equals(1, v.tier)
+    assert.equals(2, v.tier)
     assert.matches("acme/platform", v.reason)
   end)
 
   it("compares logins case-insensitively", function()
-    assert.equals(1, tier({ user_requests = { "ME" } }))
+    assert.equals(2, tier({ user_requests = { "ME" } }))
   end)
 
   it("skips my own PRs and drafts", function()
@@ -161,7 +162,7 @@ describe("queue.classify", function()
 
   it("ignores approvals from people who don't own the file", function()
     assert.equals(
-      1,
+      2,
       tier({ reviews = { { author = "fran", state = "APPROVED", commit = "HEAD2" } } })
     )
   end)
@@ -176,7 +177,7 @@ describe("queue.classify", function()
 
   it("keeps a PR while ANY file I own is uncovered", function()
     assert.equals(
-      1,
+      2,
       tier({
         files = { "shared/x", "svc/y" },
         reviews = { { author = "fran", state = "APPROVED", commit = "HEAD2" } },
@@ -186,7 +187,7 @@ describe("queue.classify", function()
 
   it("ignores dismissed approvals", function()
     assert.equals(
-      1,
+      2,
       tier({ reviews = { { author = "pat", state = "DISMISSED", commit = "HEAD2" } } })
     )
   end)
@@ -203,7 +204,7 @@ describe("queue.classify", function()
 
   it("keeps an excluded team's files when I'm named", function()
     local v = rq.classify(pr({ files = { "README.md" } }), ctx())
-    assert.equals(1, v.tier)
+    assert.equals(2, v.tier)
     assert.matches("acme/everyone", v.reason)
   end)
 
@@ -225,29 +226,73 @@ describe("queue.classify", function()
       pr({ reviews = { { author = "me", state = "CHANGES_REQUESTED", commit = "HEAD1" } } }),
       ctx()
     )
-    assert.equals(2, v.tier)
+    assert.equals(1, v.tier)
   end)
 
   it("leaves a stale approval alone unless re-requested", function()
     local stale = { { author = "me", state = "APPROVED", commit = "HEAD1" } }
     assert.is_nil(tier({ reviews = stale, user_requests = {} }))
-    assert.equals(2, tier({ reviews = stale }))
+    assert.equals(1, tier({ reviews = stale }))
   end)
 
   it("treats a dismissed review of mine as no review", function()
     assert.equals(
-      1,
+      2,
       tier({ reviews = { { author = "me", state = "DISMISSED", commit = "HEAD2" } } })
     )
   end)
 
-  it("still needs me after a comment-only review removed my request", function()
-    assert.equals(1, tier({ user_requests = {}, reviewed_by_me = true }))
+  --- A PR I commented on at `commit` at time 10, which removed my request, plus `activity`.
+  local function commented(commit, activity)
+    return pr({
+      user_requests = {},
+      reviewed_by_me = true,
+      activity = vim.list_extend({ { author = "me", at = 10, commit = commit } }, activity or {}),
+    })
+  end
+
+  it("waits on the author after my comment on the current head", function()
+    local v = rq.classify(commented("HEAD2"), ctx())
+    assert.same({ 4, "waiting on @someone" }, { v.tier, v.reason })
+  end)
+
+  it("waits on the author while my reply is the latest word", function()
+    local v = rq.classify(
+      commented("HEAD2", { { author = "someone", at = 5 }, { author = "me", at = 20 } }),
+      ctx()
+    )
+    assert.equals(4, v.tier)
+  end)
+
+  it("comes back to me when the author replies after my comment", function()
+    local v = rq.classify(commented("HEAD2", { { author = "Someone", at = 11 } }), ctx())
+    assert.same({ 1, "@someone replied" }, { v.tier, v.reason })
+  end)
+
+  it("comes back to me when commits land after my comment", function()
+    local v = rq.classify(commented("HEAD1"), ctx())
+    assert.same({ 1, "new commits since you commented" }, { v.tier, v.reason })
+  end)
+
+  it("ignores someone other than the author replying after my comment", function()
+    assert.equals(4, rq.classify(commented("HEAD2", { { author = "pat", at = 11 } }), ctx()).tier)
+  end)
+
+  it("comes back to me when re-requested after my comment", function()
+    local p = commented("HEAD2")
+    p.user_requests = { "me" }
+    local v = rq.classify(p, ctx())
+    assert.same({ 1, "re-requested since your comment" }, { v.tier, v.reason })
+  end)
+
+  it("judges a top-level comment of mine by the author's replies alone", function()
+    local p = commented(nil, { { author = "someone", at = 5 } })
+    assert.equals(4, rq.classify(p, ctx()).tier)
   end)
 
   it("keeps a by-name request when I own nothing in the PR", function()
     local v = rq.classify(pr({ files = { "web/x" } }), ctx({ exclude = {} }))
-    assert.equals(1, v.tier)
+    assert.equals(2, v.tier)
     assert.equals("requested by name", v.reason)
   end)
 
@@ -296,7 +341,18 @@ describe("queue.from_node", function()
         nodes = { { state = "APPROVED", author = { login = "pat" }, commit = { oid = "abc" } } },
       },
       files = { nodes = { { path = "a", additions = 3, deletions = 1 }, { path = "b" } } },
+      reviews = {
+        nodes = {
+          { author = { login = "me" }, submittedAt = "1970-01-01T00:00:10Z", commit = { oid = "abc" } },
+          { author = nil, submittedAt = "1970-01-01T00:00:11Z" }, -- deleted account
+        },
+      },
+      comments = { nodes = { { author = { login = "pat" }, createdAt = "1970-01-01T00:01:00Z" } } },
     }, true)
+    assert.same(
+      { { author = "me", at = 10, commit = "abc" }, { author = "pat", at = 60 } },
+      p.activity
+    )
     assert.equals("ghost", p.author)
     assert.same({ "me" }, p.user_requests)
     assert.same({ "acme/platform" }, p.team_requests)
@@ -754,7 +810,7 @@ describe("queue.counts_of", function()
       items = { { pr = {}, verdict = { tier = 1 } } },
       mine = { { pr = {}, verdict = { tier = 5 } }, { pr = {}, verdict = { tier = 2 } } },
     }
-    assert.same({ 1, 0, 0 }, rq.counts_of(entry))
+    assert.same({ 1, 0, 0, 0 }, rq.counts_of(entry))
     assert.same({ 0, 1, 0, 0, 1 }, rq.counts_of(entry, "mine"))
     assert.is_nil(rq.counts_of({ at = 0 }, "mine"))
   end)

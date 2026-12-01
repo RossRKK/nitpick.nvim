@@ -10,13 +10,19 @@
 -- are `review-requested:@me` + `reviewed-by:@me`, and classify() decides from
 -- the PR's files, CODEOWNERS and the approvals so far.
 --
--- Tiers:
---   1 needs you    requested by name (or I commented), and owns files no
---                  other owner has approved; or asked for by name outright
---   2 back to you  I requested changes (blocking) and it has new commits; or
---                  re-requested after an approval that new commits overtook
+-- Tiers, most pressing first:
+--   1 back to you  I requested changes (blocking) and it has new commits; or
+--                  re-requested after an approval that new commits overtook;
+--                  or I only commented, and since then the author pushed,
+--                  replied or asked for me again
+--   2 needs you    requested by name, and owns files no other owner has
+--                  approved; or asked for by name outright
 --   3 your team    a team I'm in owns files nobody's approved, but nobody
 --                  asked for me by name
+--   4 waiting      I only commented, and nothing has happened since: the
+--                  author's turn
+-- A comment-only review takes those last two out of "needs you": replying
+-- hands the turn to the author, as in Gerrit's attention set.
 --
 -- Per-repo exclusions live in the repo's own git config, not here (this config
 -- is public): `git config --add reviewqueue.excludeTeam org/team`. An excluded
@@ -37,6 +43,8 @@
 -- reviewDecision, which is null under rulesets-only protection.
 
 local M = {}
+
+local epoch = require("nitpick.pr").epoch
 
 -- setup()'s hook for what a caller shows of each listed PR (its diff size, say),
 -- run inside the fetch's coroutine.
@@ -185,6 +193,11 @@ end
 ---@field state string APPROVED | CHANGES_REQUESTED | DISMISSED
 ---@field commit string? oid the review was made on
 
+---@class nitpick.queue.Activity someone saying something on a PR
+---@field author string
+---@field at integer seconds since the epoch
+---@field commit string? the commit a review was made on; none for a comment
+
 ---@class nitpick.queue.PR
 ---@field number integer
 ---@field title string
@@ -200,6 +213,7 @@ end
 ---@field user_requests string[] logins requested by name
 ---@field team_requests string[] "org/team" slugs requested
 ---@field reviews nitpick.queue.Review[] latest opinionated review per user
+---@field activity nitpick.queue.Activity[] recent reviews of any kind (thread replies included) and comments on the PR
 ---@field files string[]
 ---@field changes { path: string, additions: integer, deletions: integer }[]
 ---@field size any? set by setup()'s annotate, for the PRs that make the list
@@ -222,12 +236,17 @@ end
 ---@field teams_of table<string, table<string, true>> login -> its team slugs
 
 ---@class nitpick.queue.Verdict
----@field tier integer 1-3 for review, 1-5 for mine
+---@field tier integer 1-4 for review, 1-5 for mine
 ---@field reason string
 ---@field notes string[]? extra preview lines
 ---@field review boolean? mine: open it in review mode (there are threads to answer or resolve)
 
 local lower = string.lower
+
+-- Review tiers, most pressing first: keeping a conversation moving beats starting one.
+local BACK_TO_YOU, NEEDS_YOU, YOUR_TEAM, WAITING = 1, 2, 3, 4
+
+local whose_turn -- defined below its caller
 
 ---@param set table<string, true>
 ---@return string[]
@@ -285,20 +304,16 @@ function M.classify(pr, ctx)
     end
     if mine.state == "CHANGES_REQUESTED" then
       -- Blocks the merge until I look again, whatever anyone else says.
-      return { tier = 2, reason = "new commits since you requested changes" }
+      return { tier = BACK_TO_YOU, reason = "new commits since you requested changes" }
     end
     -- A stale approval still counts unless the branch dismisses stale reviews
     -- (in which case it arrives as DISMISSED, above), so new commits alone
     -- don't need me. Being asked again does.
     if by_name then
-      return { tier = 2, reason = "re-requested since your approval" }
+      return { tier = BACK_TO_YOU, reason = "re-requested since your approval" }
     end
     return nil
   end
-
-  -- My request disappears once I submit a comment-only review, but a comment
-  -- isn't a review decision: treat it as still asked.
-  local asked = by_name or pr.reviewed_by_me == true
 
   -- The files I could approve for, and which of my routes (me, or a team of
   -- mine) still has unapproved files: any one owner's approval covers a file.
@@ -334,22 +349,63 @@ function M.classify(pr, ctx)
     end
   end
 
+  local reason
   if next(routes) then
     local via = next(real) and real or routes
-    local reason = "owns unapproved files via " .. table.concat(sorted_keys(via), ", ")
-    if asked then
-      return { tier = 1, reason = reason }
-    end
-    if next(real) then
-      return { tier = 3, reason = reason }
-    end
-    return nil -- only via an excluded team, and nobody named me
-  end
-  if owned == 0 and by_name then
+    reason = "owns unapproved files via " .. table.concat(sorted_keys(via), ", ")
+  elseif owned == 0 and by_name then
     -- Not a code owner of anything here: a person picked me deliberately.
-    return { tier = 1, reason = "requested by name" }
+    reason = "requested by name"
+  else
+    -- Every file I could approve has an owner's approval, or I own nothing and
+    -- only commented.
+    return nil
   end
-  return nil -- every file I could approve already has an owner's approval
+  if pr.reviewed_by_me then
+    return whose_turn(pr, me, by_name)
+  end
+  if by_name then
+    return { tier = NEEDS_YOU, reason = reason }
+  end
+  if next(real) then
+    return { tier = YOUR_TEAM, reason = reason }
+  end
+  return nil -- only via an excluded team, and nobody named me
+end
+
+--- Whose turn it is on a PR I've commented on without approving or requesting
+--- changes: replying hands it to the author, as in Gerrit's attention set, and
+--- it comes back when they push, reply, or ask for me again.
+---@param pr nitpick.queue.PR
+---@param me string lowercased
+---@param by_name boolean
+---@return nitpick.queue.Verdict
+function whose_turn(pr, me, by_name)
+  -- My request goes when I comment, so one standing now was made again since.
+  if by_name then
+    return { tier = BACK_TO_YOU, reason = "re-requested since your comment" }
+  end
+  local author = lower(pr.author)
+  -- My latest word, the commit my latest review saw, and the author's latest word.
+  local mine, seen, seen_at, theirs = 0, nil, -1, 0 ---@type integer, string?, integer, integer
+  for _, a in ipairs(pr.activity) do
+    local who = lower(a.author)
+    if who == me then
+      mine = math.max(mine, a.at)
+      if a.commit and a.at >= seen_at then
+        seen, seen_at = a.commit, a.at
+      end
+    elseif who == author then
+      theirs = math.max(theirs, a.at)
+    end
+  end
+  if seen and seen ~= pr.head_oid then
+    return { tier = BACK_TO_YOU, reason = "new commits since you commented" }
+  end
+  if theirs > mine then
+    return { tier = BACK_TO_YOU, reason = ("@%s replied"):format(author) }
+  end
+  return { tier = WAITING, reason = ("waiting on @%s"):format(author) }
 end
 
 --- The CODEOWNERS owners whose approval `pr` still lacks: every owner of each
@@ -695,6 +751,7 @@ function M.from_node(node, reviewed_by_me, repo)
     user_requests = {},
     team_requests = {},
     reviews = {},
+    activity = {},
     files = {},
     changes = {},
     reviewed_by_me = reviewed_by_me,
@@ -752,6 +809,16 @@ function M.from_node(node, reviewed_by_me, repo)
         author = r.author.login,
         state = r.state,
         commit = type(r.commit) == "table" and str(r.commit.oid) or nil,
+      })
+    end
+  end
+  for _, said in ipairs(vim.list_extend(vim.list_slice(nodes(node.reviews)), nodes(node.comments))) do
+    local at = str(said.submittedAt) or str(said.createdAt)
+    if type(said.author) == "table" and str(said.author.login) and at then
+      table.insert(pr.activity, {
+        author = said.author.login,
+        at = epoch(at),
+        commit = type(said.commit) == "table" and str(said.commit.oid) or nil,
       })
     end
   end
@@ -831,6 +898,8 @@ local PR_FIELDS = [[
     nodes { requestedReviewer { ... on User { login } ... on Team { combinedSlug } } }
   }
   latestOpinionatedReviews(first: 100) { nodes { state author { login } commit { oid } } }
+  reviews(last: 50) { nodes { submittedAt author { login } commit { oid } } }
+  comments(last: 20) { nodes { createdAt author { login } } }
   files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path additions deletions } }
 ]]
 
@@ -1291,9 +1360,10 @@ function M.fetch(dir)
 end
 
 local TIERS = {
-  { label = "needs you", hl = "DiagnosticError" },
-  { label = "back to you", hl = "DiagnosticWarn" },
-  { label = "your team", hl = "Comment" },
+  [BACK_TO_YOU] = { label = "back to you", hl = "DiagnosticWarn" },
+  [NEEDS_YOU] = { label = "needs you", hl = "DiagnosticError" },
+  [YOUR_TEAM] = { label = "your team", hl = "Comment" },
+  [WAITING] = { label = "waiting", hl = "NonText" },
 }
 local MINE_TIERS = {
   { label = "to fix", hl = "DiagnosticError" },

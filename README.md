@@ -109,7 +109,7 @@ PR, both in the compose box.
 `require("nitpick.queue")` lists a repo's open PRs that actually need your
 review, worked out from the PR's files, `CODEOWNERS` and the approvals so far
 rather than GitHub's review requests, and your own open PRs by what they are
-waiting on. `setup({ annotate })` starts a background refresh every five
+waiting on. Back-to-you PRs come first, and a PR you only commented on waits at the bottom until its author pushes or replies (Gerrit's attention set). `setup({ annotate })` starts a background refresh every five
 minutes for every tab's repo; `annotate(dir, prs)`, if given, adds what you
 show of each listed PR, inside the fetch's coroutine. `counts(dir)` and
 `cache[key(dir)]` read the last fetch, and `User NitpickQueueChanged` fires
