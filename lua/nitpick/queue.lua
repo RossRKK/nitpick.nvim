@@ -361,25 +361,28 @@ function M.classify(pr, ctx)
     end
   end
 
-  local reason
-  if next(routes) then
-    local via = next(real) and real or routes
-    reason = "owns unapproved files via " .. table.concat(sorted_keys(via), ", ")
-  elseif owned == 0 and by_name then
-    -- Not a code owner of anything here: a person picked me deliberately.
-    reason = "requested by name"
-  else
-    -- Every file I could approve has an owner's approval, or I own nothing and
-    -- only commented.
+  -- Every file I could approve has an owner's approval, or I own nothing and only commented.
+  if not next(routes) and not (owned == 0 and by_name) then
     return nil
   end
   if pr.reviewed_by_me or pr.mark.replied then
     return whose_turn(pr, me, requested_at)
   end
   if by_name then
+    local via = next(real) and real or routes
+    -- Not a code owner of anything here: a person picked me deliberately.
+    local reason = next(via) and ("requested by name, and you own unapproved files via " .. table.concat(
+      sorted_keys(via),
+      ", "
+    )) or "requested by name"
     return { tier = NEEDS_YOU, reason = reason }
   end
   if next(real) then
+    local teams = sorted_keys(real)
+    local reason = ("%s %s unapproved files; nobody named you"):format(
+      table.concat(teams, ", "),
+      #teams > 1 and "own" or "owns"
+    )
     return { tier = YOUR_TEAM, reason = reason }
   end
   return nil -- only via an excluded team, and nobody named me
