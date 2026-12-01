@@ -132,6 +132,8 @@ describe("queue.classify", function()
       team_requests = { "acme/platform" },
       reviews = {},
       activity = {},
+      requests = {},
+      mark = {},
       files = { "svc/main.go" },
     }, over or {})
   end
@@ -281,8 +283,35 @@ describe("queue.classify", function()
   it("comes back to me when re-requested after my comment", function()
     local p = commented("HEAD2")
     p.user_requests = { "me" }
+    p.requests = { { reviewer = "Me", at = 15 } }
     local v = rq.classify(p, ctx())
-    assert.same({ 1, "re-requested since your comment" }, { v.tier, v.reason })
+    assert.same({ 1, "re-requested since your last word" }, { v.tier, v.reason })
+  end)
+
+  it("waits on the author when I'm marked as having replied without commenting", function()
+    local v = rq.classify(pr({ mark = { replied = { at = 20, commit = "HEAD2" } } }), ctx())
+    assert.same({ 4, "waiting on @someone" }, { v.tier, v.reason })
+  end)
+
+  it("doesn't take the request a reply mark answered for a re-request", function()
+    local p = pr({ mark = { replied = { at = 20, commit = "HEAD2" } }, requests = { { reviewer = "me", at = 5 } } })
+    assert.equals(4, rq.classify(p, ctx()).tier)
+    p.requests[2] = { reviewer = "me", at = 25 }
+    assert.equals(1, rq.classify(p, ctx()).tier)
+  end)
+
+  it("brings a reply mark back on the author's reply or new commits", function()
+    local replied = { replied = { at = 20, commit = "HEAD2" } }
+    assert.equals(1, rq.classify(pr({ mark = replied, activity = { { author = "someone", at = 21 } } }), ctx()).tier)
+    assert.equals(1, rq.classify(pr({ mark = replied, head_oid = "HEAD3" }), ctx()).tier)
+  end)
+
+  it("hides a muted PR until I'm requested again", function()
+    assert.is_nil(tier({ mark = { muted = 10 }, requests = { { reviewer = "me", at = 5 } } }))
+    assert.is_nil(tier({ mark = { muted = 10 }, reviews = { { author = "me", state = "CHANGES_REQUESTED", commit = "HEAD1" } } }))
+    assert.equals(2, tier({ mark = { muted = 10 }, requests = { { reviewer = "me", at = 15 } } }))
+    -- A team's request is what muting is for.
+    assert.is_nil(tier({ mark = { muted = 10 }, user_requests = {}, requests = { { reviewer = "acme/platform", at = 15 } } }))
   end)
 
   it("judges a top-level comment of mine by the author's replies alone", function()
@@ -348,11 +377,20 @@ describe("queue.from_node", function()
         },
       },
       comments = { nodes = { { author = { login = "pat" }, createdAt = "1970-01-01T00:01:00Z" } } },
+      requests = {
+        nodes = {
+          { createdAt = "1970-01-01T00:00:05Z", requestedReviewer = { login = "me" } },
+          { createdAt = "1970-01-01T00:00:06Z", requestedReviewer = { combinedSlug = "acme/platform" } },
+          { createdAt = "1970-01-01T00:00:07Z" }, -- a reviewer since deleted
+        },
+      },
     }, true)
     assert.same(
       { { author = "me", at = 10, commit = "abc" }, { author = "pat", at = 60 } },
       p.activity
     )
+    assert.same({ { reviewer = "me", at = 5 }, { reviewer = "acme/platform", at = 6 } }, p.requests)
+    assert.same({}, p.mark)
     assert.equals("ghost", p.author)
     assert.same({ "me" }, p.user_requests)
     assert.same({ "acme/platform" }, p.team_requests)
@@ -855,5 +893,69 @@ describe("queue.refresh", function()
     tiers = { 1, 2 }
     rq.refresh("/repo")
     assert.equals(2, changes)
+  end)
+end)
+
+describe("queue.mark_replied / mute", function()
+  local saved_key, saved_marks, saved_now, recorded, changes, listener
+
+  before_each(function()
+    saved_key, saved_marks, saved_now = rq.key, rq.marks, rq.now
+    rq.key = function(_)
+      return "marks-spec"
+    end
+    rq.now = function()
+      return 100
+    end
+    recorded = {}
+    rq.marks = {
+      set_replied = function(key, commit, at)
+        recorded[#recorded + 1] = { "replied", key, commit, at }
+      end,
+      set_muted = function(key, at)
+        recorded[#recorded + 1] = { "muted", key, at }
+      end,
+    }
+    local function item(number, tier)
+      return {
+        pr = { number = number, author = "someone", head_oid = "H" .. number },
+        verdict = { tier = tier, reason = "r" },
+      }
+    end
+    rq.cache["marks-spec"] =
+      { at = 0, repo = { owner = "O", name = "r" }, items = { item(7, 1), item(8, 2) }, mine = {} }
+    changes = 0
+    listener = vim.api.nvim_create_autocmd("User", {
+      pattern = "NitpickQueueChanged",
+      callback = function()
+        changes = changes + 1
+      end,
+    })
+  end)
+
+  after_each(function()
+    rq.key, rq.marks, rq.now = saved_key, saved_marks, saved_now
+    rq.cache["marks-spec"] = nil
+    vim.api.nvim_del_autocmd(listener)
+  end)
+
+  local function listed()
+    return vim.tbl_map(function(it)
+      return { it.pr.number, it.verdict.tier, it.verdict.reason }
+    end, rq.cache["marks-spec"].items)
+  end
+
+  it("marks a PR as replied at its head, and waits on its author at once", function()
+    rq.mark_replied("/repo", rq.cache["marks-spec"].items[1].pr)
+    assert.same({ { "replied", "o/r#7", "H7", 100 } }, recorded)
+    assert.same({ { 8, 2, "r" }, { 7, 4, "waiting on @someone" } }, listed())
+    assert.equals(1, changes)
+  end)
+
+  it("mutes a PR, dropping it at once", function()
+    rq.mute("/repo", rq.cache["marks-spec"].items[2].pr)
+    assert.same({ { "muted", "o/r#8", 100 } }, recorded)
+    assert.same({ { 7, 1, "r" } }, listed())
+    assert.equals(1, changes)
   end)
 end)

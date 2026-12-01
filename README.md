@@ -112,13 +112,20 @@ PR, both in the compose box.
 `require("nitpick.queue")` lists a repo's open PRs that actually need your
 review, worked out from the PR's files, `CODEOWNERS` and the approvals so far
 rather than GitHub's review requests, and your own open PRs by what they are
-waiting on. Back-to-you PRs come first, and a PR you only commented on waits at the bottom until its author pushes or replies (Gerrit's attention set). `setup({ annotate })` starts a background refresh every five
-minutes for every tab's repo; `annotate(dir, prs)`, if given, adds what you
-show of each listed PR, inside the fetch's coroutine. `counts(dir)` and
-`cache[key(dir)]` read the last fetch, and `User NitpickQueueChanged` fires
-when the counts change. A team listed in the repo's
+waiting on. Back-to-you PRs come first. A PR you only commented on waits at
+the bottom until its author pushes, replies or asks for you by name again
+(Gerrit's attention set). `setup({ annotate })` starts a background refresh
+every five minutes for every tab's repo; `annotate(dir, prs)`, if given, adds
+what you show of each listed PR, inside the fetch's coroutine. `counts(dir)`
+and `cache[key(dir)]` read the last fetch, and `User NitpickQueueChanged`
+fires when the counts change. A team listed in the repo's
 `git config --add reviewqueue.excludeTeam org/team` counts only when you are
 requested by name.
+
+`mark_replied(dir, pr)` treats a PR as if you had commented at its head, so it
+waits on its author. `mute(dir, pr)` drops it from the queue until you are
+next asked for by name. Both are kept on this machine, in
+`stdpath("state")/nitpick/queue_marks.json`.
 
 ## Tests
 

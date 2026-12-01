@@ -49,7 +49,7 @@ local epoch = require("nitpick.pr").epoch
 -- setup()'s hook for what a caller shows of each listed PR (its diff size, say),
 -- run inside the fetch's coroutine.
 local annotate ---@type fun(dir: string, prs: nitpick.queue.PR[])?
-local main_root -- defined below its caller
+local main_root, mark -- defined below their callers
 
 -- ---------------------------------------------------------------------------
 -- CODEOWNERS
@@ -214,6 +214,8 @@ end
 ---@field team_requests string[] "org/team" slugs requested
 ---@field reviews nitpick.queue.Review[] latest opinionated review per user
 ---@field activity nitpick.queue.Activity[] recent reviews of any kind (thread replies included) and comments on the PR
+---@field requests { reviewer: string, at: integer }[] recent review requests: a login or an "org/team" slug, and when
+---@field mark nitpick.queue.Mark this machine's marks on it (queue_marks), set by fetch()
 ---@field files string[]
 ---@field changes { path: string, additions: integer, deletions: integer }[]
 ---@field size any? set by setup()'s annotate, for the PRs that make the list
@@ -281,6 +283,16 @@ function M.classify(pr, ctx)
   local by_name = false
   for _, login in ipairs(pr.user_requests) do
     by_name = by_name or lower(login) == me
+  end
+  -- When I was last asked for by name: a team's request is what muting is for.
+  local requested_at = 0
+  for _, r in ipairs(pr.requests) do
+    if lower(r.reviewer) == me then
+      requested_at = math.max(requested_at, r.at)
+    end
+  end
+  if pr.mark.muted and pr.mark.muted >= requested_at then
+    return nil
   end
 
   local mine ---@type nitpick.queue.Review?
@@ -361,8 +373,8 @@ function M.classify(pr, ctx)
     -- only commented.
     return nil
   end
-  if pr.reviewed_by_me then
-    return whose_turn(pr, me, by_name)
+  if pr.reviewed_by_me or pr.mark.replied then
+    return whose_turn(pr, me, requested_at)
   end
   if by_name then
     return { tier = NEEDS_YOU, reason = reason }
@@ -373,22 +385,23 @@ function M.classify(pr, ctx)
   return nil -- only via an excluded team, and nobody named me
 end
 
---- Whose turn it is on a PR I've commented on without approving or requesting
---- changes: replying hands it to the author, as in Gerrit's attention set, and
---- it comes back when they push, reply, or ask for me again.
+--- Whose turn it is on a PR I've commented on, or marked as replied to, without
+--- approving or requesting changes: replying hands it to the author, as in
+--- Gerrit's attention set, and it comes back when they push, reply, or ask for
+--- me by name again (`requested_at`).
 ---@param pr nitpick.queue.PR
 ---@param me string lowercased
----@param by_name boolean
+---@param requested_at integer
 ---@return nitpick.queue.Verdict
-function whose_turn(pr, me, by_name)
-  -- My request goes when I comment, so one standing now was made again since.
-  if by_name then
-    return { tier = BACK_TO_YOU, reason = "re-requested since your comment" }
-  end
+function whose_turn(pr, me, requested_at)
   local author = lower(pr.author)
+  local said = pr.activity
+  if pr.mark.replied then
+    said = vim.list_extend({ { author = me, at = pr.mark.replied.at, commit = pr.mark.replied.commit } }, said)
+  end
   -- My latest word, the commit my latest review saw, and the author's latest word.
   local mine, seen, seen_at, theirs = 0, nil, -1, 0 ---@type integer, string?, integer, integer
-  for _, a in ipairs(pr.activity) do
+  for _, a in ipairs(said) do
     local who = lower(a.author)
     if who == me then
       mine = math.max(mine, a.at)
@@ -398,6 +411,9 @@ function whose_turn(pr, me, by_name)
     elseif who == author then
       theirs = math.max(theirs, a.at)
     end
+  end
+  if requested_at > mine then
+    return { tier = BACK_TO_YOU, reason = "re-requested since your last word" }
   end
   if seen and seen ~= pr.head_oid then
     return { tier = BACK_TO_YOU, reason = "new commits since you commented" }
@@ -752,6 +768,8 @@ function M.from_node(node, reviewed_by_me, repo)
     team_requests = {},
     reviews = {},
     activity = {},
+    requests = {},
+    mark = {},
     files = {},
     changes = {},
     reviewed_by_me = reviewed_by_me,
@@ -830,6 +848,13 @@ function M.from_node(node, reviewed_by_me, repo)
       deletions = tonumber(f.deletions) or 0,
     })
   end
+  for _, ev in ipairs(nodes(node.requests)) do
+    local who = type(ev.requestedReviewer) == "table" and ev.requestedReviewer or {}
+    local reviewer = str(who.login) or str(who.combinedSlug)
+    if reviewer and str(ev.createdAt) then
+      table.insert(pr.requests, { reviewer = reviewer, at = epoch(ev.createdAt) })
+    end
+  end
   return pr
 end
 
@@ -900,6 +925,9 @@ local PR_FIELDS = [[
   latestOpinionatedReviews(first: 100) { nodes { state author { login } commit { oid } } }
   reviews(last: 50) { nodes { submittedAt author { login } commit { oid } } }
   comments(last: 20) { nodes { createdAt author { login } } }
+  requests: timelineItems(last: 20, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Team { combinedSlug } } } }
+  }
   files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path additions deletions } }
 ]]
 
@@ -1267,7 +1295,9 @@ function M.fetch(dir)
   })
   local prs, my_prs = {}, {}
   for _, node in ipairs(fetched[1]) do
-    prs[#prs + 1] = M.from_node(node, reviewed_set[node.number] == true, repo)
+    local pr = M.from_node(node, reviewed_set[node.number] == true, repo)
+    pr.mark = M.marks.get(M.ref_key({ owner = repo.owner, name = repo.name, number = pr.number }))
+    prs[#prs + 1] = pr
   end
   for _, node in ipairs(fetched[2]) do
     my_prs[#my_prs + 1] = M.from_node(node, false, repo)
@@ -1458,6 +1488,51 @@ function M.refresh(dir, cb)
       vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
     end
   end)()
+end
+
+-- This machine's marks on the queue's PRs, and the clock they are made by.
+M.marks = require("nitpick.queue_marks").new(vim.fn.stdpath("state") .. "/nitpick/queue_marks.json")
+M.now = os.time
+
+--- Mark `pr`, in `dir`'s queue, as replied to at its head without a comment: it
+--- waits on its author until they push, reply or ask for me again.
+---@param dir string
+---@param pr nitpick.queue.PR
+function M.mark_replied(dir, pr)
+  mark(dir, pr, function(key, items, i)
+    M.marks.set_replied(key, pr.head_oid, M.now())
+    items[i].verdict = { tier = WAITING, reason = ("waiting on @%s"):format(lower(pr.author)) }
+  end)
+end
+
+--- Mute `pr` in `dir`'s queue: it stays out until I'm asked for by name again.
+---@param dir string
+---@param pr nitpick.queue.PR
+function M.mute(dir, pr)
+  mark(dir, pr, function(key, items, i)
+    M.marks.set_muted(key, M.now())
+    table.remove(items, i)
+  end)
+end
+
+--- Apply `change` to `pr`'s place in `dir`'s cached queue, as the next fetch
+--- would classify it, so the list moves at once rather than at the next fetch.
+---@param dir string
+---@param pr nitpick.queue.PR
+---@param change fun(key: string, items: nitpick.queue.Item[], i: integer)
+function mark(dir, pr, change)
+  local entry = M.cache[M.key(dir) or ""]
+  if not (entry and entry.items and entry.repo) then
+    return
+  end
+  for i, it in ipairs(entry.items) do
+    if it.pr.number == pr.number then
+      change(M.ref_key({ owner = entry.repo.owner, name = entry.repo.name, number = pr.number }), entry.items, i)
+      M.sort(entry.items)
+      vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
+      return
+    end
+  end
 end
 
 --- Items per tier, or nil when there's no list.
