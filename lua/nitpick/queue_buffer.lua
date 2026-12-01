@@ -248,7 +248,7 @@ function M.layout(entry, now, details_of)
         end
         row({})
         local first = #lines + 1
-        row({ { "### " }, { "#" .. it.pr.number, M.number_hl(it.pr.number) }, { " " .. it.pr.title } })
+        row({ { "### " }, { " #" .. it.pr.number .. " ", M.number_hl(it.pr.number) }, { " " .. it.pr.title } })
         local about = {}
         if spec.by_author then
           about = { { "@" .. it.pr.author, "Identifier" }, { " \u{b7} ", "Comment" } }
@@ -290,10 +290,11 @@ function M.number_hl(number)
   return "NitpickQueuePr" .. (hash % #M.PALETTE + 1)
 end
 
---- A bold group per palette colour, leaving one a colourscheme or user set alone.
+--- A banner group per palette colour, bold white on it as Claude Code draws a
+--- session's, leaving one a colourscheme or user set alone.
 local function define_highlights()
   for i, colour in ipairs(M.PALETTE) do
-    vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, { fg = colour, bold = true, default = true })
+    vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, { fg = "#ffffff", bg = colour, bold = true, default = true })
   end
 end
 

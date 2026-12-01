@@ -33,17 +33,17 @@ describe("queue_buffer.layout", function()
       "",
       "## back to you",
       "",
-      "### #8505 PR 8505",
+      "###  #8505  PR 8505",
       "@pat \u{b7} r8505",
       "+8505",
       "",
-      "### #42 PR 42",
+      "###  #42  PR 42",
       "@pat \u{b7} r42",
       "+42",
       "",
       "## needs you",
       "",
-      "### #9371 PR 9371",
+      "###  #9371  PR 9371",
       "@pat \u{b7} r9371",
       "+9371",
       "",
@@ -51,7 +51,7 @@ describe("queue_buffer.layout", function()
       "",
       "## waiting",
       "",
-      "### #12 PR 12",
+      "###  #12  PR 12",
       "r12",
       "+12",
     }, layout.lines)
@@ -109,11 +109,11 @@ describe("queue_buffer.number_hl", function()
     end
   end)
 
-  it("draws each palette colour as a bold group, leaving one already set alone", function()
+  it("draws each palette colour as a banner, bold white on the colour, leaving one already set alone", function()
     vim.api.nvim_set_hl(0, "NitpickQueuePr2", { fg = "#000001" })
     queue_buffer.setup({})
     local first = vim.api.nvim_get_hl(0, { name = "NitpickQueuePr1" })
-    assert.same({ tonumber(queue_buffer.PALETTE[1]:sub(2), 16), true }, { first.fg, first.bold })
+    assert.same({ tonumber(queue_buffer.PALETTE[1]:sub(2), 16), 0xffffff, true }, { first.bg, first.fg, first.bold })
     assert.equals(1, vim.api.nvim_get_hl(0, { name = "NitpickQueuePr2" }).fg)
   end)
 
@@ -127,11 +127,11 @@ describe("queue_buffer.number_hl", function()
     assert.equals(#queue_buffer.PALETTE, vim.tbl_count(seen))
   end)
 
-  it("colours each PR's number in its heading, the title left to the heading's colour", function()
+  it("colours each PR's number in its heading as a padded banner, the title left to the heading's colour", function()
     local layout = queue_buffer.layout(ENTRY, 0, size)
-    local row = 6 -- "### #8505 PR 8505"
+    local row = 6 -- "###  #8505  PR 8505"
     assert.is_true(vim.tbl_contains(layout.highlights, function(h)
-      return vim.deep_equal(h, { row, 4, 9, queue_buffer.number_hl(8505) })
+      return vim.deep_equal(h, { row, 4, 11, queue_buffer.number_hl(8505) })
     end, { predicate = true }))
   end)
 end)
@@ -207,7 +207,7 @@ describe("queue_buffer.buffer", function()
     local buf = queue_buffer.buffer("/repo/wt")
     queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, { items = { item(1, 2) } })
     vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
-    assert.equals("### #1 PR 1", vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1])
+    assert.equals("###  #1  PR 1", vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1])
   end)
 
   it("turns another buffer into the queue and back, its filetype its own", function()
