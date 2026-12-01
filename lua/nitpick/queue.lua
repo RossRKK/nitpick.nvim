@@ -1575,6 +1575,15 @@ function M.counts(dir, list)
   return M.counts_of(M.cache[key], list)
 end
 
+--- Whether a fetch of `dir`'s queue is in flight: before the first lands there
+--- is no list yet, which is not the same as an empty one.
+---@param dir string
+---@return boolean
+function M.fetching(dir)
+  local key = M.key(dir)
+  return key ~= nil and inflight[key] ~= nil
+end
+
 --- Refresh every repo with an open workspace tab.
 function M.refresh_open()
   local seen = {}

@@ -963,3 +963,34 @@ describe("queue.mark_replied / mute", function()
     assert.equals(1, changes)
   end)
 end)
+
+describe("queue.fetching", function()
+  local saved_key, saved_fetch
+
+  before_each(function()
+    saved_key, saved_fetch = rq.key, rq.fetch
+    rq.key = function(dir)
+      return dir == "/elsewhere" and nil or "fetching-spec"
+    end
+  end)
+
+  after_each(function()
+    rq.key, rq.fetch = saved_key, saved_fetch
+    rq.cache["fetching-spec"] = nil
+  end)
+
+  it("is true while a fetch is in flight, and not before or after it", function()
+    local held
+    rq.fetch = function(_)
+      held = coroutine.running()
+      coroutine.yield()
+      return {}, { owner = "o", name = "r" }, {}
+    end
+    assert.is_false(rq.fetching("/repo"))
+    rq.refresh("/repo")
+    assert.is_true(rq.fetching("/repo"))
+    coroutine.resume(held)
+    assert.is_false(rq.fetching("/repo"))
+    assert.is_false(rq.fetching("/elsewhere"), "outside a repo there is nothing to fetch")
+  end)
+end)
