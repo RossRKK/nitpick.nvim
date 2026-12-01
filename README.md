@@ -104,6 +104,19 @@ the same `:w`. `<leader>ra` on a thread replies (in the thread for one on the
 code, else as a comment on the PR to its author), `<leader>rc` comments on the
 PR, both in the compose box.
 
+## Review queue
+
+`require("nitpick.queue")` lists a repo's open PRs that actually need your
+review, worked out from the PR's files, `CODEOWNERS` and the approvals so far
+rather than GitHub's review requests, and your own open PRs by what they are
+waiting on. `setup({ annotate })` starts a background refresh every five
+minutes for every tab's repo; `annotate(dir, prs)`, if given, adds what you
+show of each listed PR, inside the fetch's coroutine. `counts(dir)` and
+`cache[key(dir)]` read the last fetch, and `User NitpickQueueChanged` fires
+when the counts change. A team listed in the repo's
+`git config --add reviewqueue.excludeTeam org/team` counts only when you are
+requested by name.
+
 ## Tests
 
 ```bash
@@ -112,7 +125,7 @@ nix develop -c make test   # or: nix flake check
 
 Headless plenary/busted, with nvim, plenary, git and jj from the flake; covers the tree-decorator set (which paths light up once
 comments and drafts are folded together), the line remap across edits,
-comment navigation, and the PR buffer: GitHub's reply read from recorded
+comment navigation, the review queue's CODEOWNERS matching and tiers, and the PR buffer: GitHub's reply read from recorded
 fixtures (`tests/fixtures`), its header, and saving through a stand-in client.
 
 [neo-tree]: https://github.com/nvim-neo-tree/neo-tree.nvim
