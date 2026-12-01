@@ -855,7 +855,7 @@ describe("queue.counts_of", function()
 end)
 
 describe("queue.refresh", function()
-  local saved_key, saved_fetch, tiers, changes, listener
+  local saved_key, saved_fetch, tiers, title, changes, listener
 
   before_each(function()
     saved_key, saved_fetch = rq.key, rq.fetch
@@ -864,7 +864,7 @@ describe("queue.refresh", function()
     end
     rq.fetch = function(_)
       return vim.tbl_map(function(tier)
-        return { verdict = { tier = tier } }
+        return { pr = { number = 1, title = title }, verdict = { tier = tier, reason = "r" } }
       end, tiers),
         nil,
         {}
@@ -884,8 +884,8 @@ describe("queue.refresh", function()
     vim.api.nvim_del_autocmd(listener)
   end)
 
-  it("announces a change in the counts, and stays quiet when they hold", function()
-    tiers = { 1 }
+  it("announces a change in the lists, and stays quiet when they hold", function()
+    tiers, title = { 1 }, "t"
     rq.refresh("/repo")
     assert.equals(1, changes)
     rq.refresh("/repo")
@@ -893,6 +893,9 @@ describe("queue.refresh", function()
     tiers = { 1, 2 }
     rq.refresh("/repo")
     assert.equals(2, changes)
+    title = "renamed"
+    rq.refresh("/repo")
+    assert.equals(3, changes, "a PR drawn differently is a change though the counts hold")
   end)
 end)
 

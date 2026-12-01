@@ -1480,11 +1480,11 @@ function M.refresh(dir, cb)
     for _, f in pairs(cbs) do
       f(entry)
     end
-    if
-      not vim.deep_equal(M.counts_of(prev), M.counts_of(entry))
-      or not vim.deep_equal(M.counts_of(prev, "mine"), M.counts_of(entry, "mine"))
-    then
-      -- An event, not a call: whatever shows the counts builds on this module.
+    local function shown(e)
+      return e and { e.items, e.mine, e.err }
+    end
+    if not vim.deep_equal(shown(prev), shown(entry)) then
+      -- An event, not a call: whatever shows the queue builds on this module.
       vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
     end
   end)()
