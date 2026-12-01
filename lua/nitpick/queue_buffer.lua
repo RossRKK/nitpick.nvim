@@ -54,12 +54,29 @@ local open, details = default_open, no_details
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
 local ns = vim.api.nvim_create_namespace("nitpick_queue")
--- Over render-markdown's heading colour, which would draw every PR's title alike.
+-- Over render-markdown's heading colour, which would draw every PR's number alike.
 local TEXT_PRIORITY = 10000
 
--- PR title colours: theme groups a colourscheme draws in distinct hues, linked
--- (as defaults, so a colourscheme or user can set their own) rather than fixed.
-M.PALETTE = { "Function", "String", "Constant", "Statement", "Type", "Keyword", "@property", "DiagnosticWarn" }
+-- PR number colours: Claude Code's session colours, then Tailwind's 600 shades of
+-- the hues between them, so neighbouring entries in a list rarely share one.
+M.PALETTE = {
+  "#dc2626", -- red
+  "#6a9bcc", -- blue
+  "#16a34a", -- green
+  "#ca8a04", -- yellow
+  "#827dbd", -- purple
+  "#0891b2", -- cyan
+  "#c46686", -- pink
+  "#d97757", -- orange
+  "#65a30d", -- lime
+  "#059669", -- emerald
+  "#0d9488", -- teal
+  "#0284c7", -- sky
+  "#4f46e5", -- indigo
+  "#7c3aed", -- violet
+  "#c026d3", -- fuchsia
+  "#e11d48", -- rose
+}
 
 local KEYS = { "<CR>", "gx", "<M-c>", "<M-x>" }
 
@@ -231,7 +248,7 @@ function M.layout(entry, now, details_of)
         end
         row({})
         local first = #lines + 1
-        row({ { "### " }, { ("#%d %s"):format(it.pr.number, it.pr.title), M.title_hl(it.pr.number) } })
+        row({ { "### " }, { "#" .. it.pr.number, M.number_hl(it.pr.number) }, { " " .. it.pr.title } })
         local about = {}
         if spec.by_author then
           about = { { "@" .. it.pr.author, "Identifier" }, { " \u{b7} ", "Comment" } }
@@ -264,19 +281,19 @@ function M.title(spec, entry)
   return table.concat(parts, " \u{b7} ")
 end
 
---- The highlight group PR `number`'s title is drawn in: a hash of its number,
---- not the number itself, so neighbouring PRs don't simply step through the colours.
+--- The highlight group PR `number` is drawn in: a hash of its number, not the
+--- number itself, so neighbouring PRs don't simply step through the colours.
 ---@param number integer
 ---@return string
-function M.title_hl(number)
+function M.number_hl(number)
   local hash = tonumber(vim.fn.sha256(tostring(number)):sub(1, 8), 16)
   return "NitpickQueuePr" .. (hash % #M.PALETTE + 1)
 end
 
---- Link each title group to its palette entry, leaving one already set alone.
+--- A bold group per palette colour, leaving one a colourscheme or user set alone.
 local function define_highlights()
-  for i, link in ipairs(M.PALETTE) do
-    vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, { link = link, default = true })
+  for i, colour in ipairs(M.PALETTE) do
+    vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, { fg = colour, bold = true, default = true })
   end
 end
 

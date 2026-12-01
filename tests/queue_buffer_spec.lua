@@ -102,24 +102,36 @@ describe("queue_buffer.layout", function()
   end)
 end)
 
-describe("queue_buffer.title_hl", function()
-  it("picks a PR's title colour from the palette by a hash of its number, the same every time", function()
-    local seen = {}
-    for n = 1, 200 do
-      local hl = queue_buffer.title_hl(n)
-      assert.equals(hl, queue_buffer.title_hl(n))
-      assert.matches("^NitpickQueuePr%d+$", hl)
-      seen[hl] = true
+describe("queue_buffer.number_hl", function()
+  after_each(function()
+    for i = 1, #queue_buffer.PALETTE do
+      vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, {})
     end
-    assert.equals(#queue_buffer.PALETTE, vim.tbl_count(seen), "every colour gets used")
-    assert.are_not.equal(queue_buffer.title_hl(41), queue_buffer.title_hl(42), "neighbours aren't a colour cycle")
   end)
 
-  it("colours each PR's heading, number and title, by its number", function()
+  it("draws each palette colour as a bold group, leaving one already set alone", function()
+    vim.api.nvim_set_hl(0, "NitpickQueuePr2", { fg = "#000001" })
+    queue_buffer.setup({})
+    local first = vim.api.nvim_get_hl(0, { name = "NitpickQueuePr1" })
+    assert.same({ tonumber(queue_buffer.PALETTE[1]:sub(2), 16), true }, { first.fg, first.bold })
+    assert.equals(1, vim.api.nvim_get_hl(0, { name = "NitpickQueuePr2" }).fg)
+  end)
+
+  it("picks a PR number's colour by a hash of it, the same every time, using every colour", function()
+    local seen = {}
+    for n = 1, 2000 do
+      local hl = queue_buffer.number_hl(n)
+      assert.equals(hl, queue_buffer.number_hl(n))
+      seen[hl] = true
+    end
+    assert.equals(#queue_buffer.PALETTE, vim.tbl_count(seen))
+  end)
+
+  it("colours each PR's number in its heading, the title left to the heading's colour", function()
     local layout = queue_buffer.layout(ENTRY, 0, size)
     local row = 6 -- "### #8505 PR 8505"
     assert.is_true(vim.tbl_contains(layout.highlights, function(h)
-      return vim.deep_equal(h, { row, 4, #layout.lines[row], queue_buffer.title_hl(8505) })
+      return vim.deep_equal(h, { row, 4, 9, queue_buffer.number_hl(8505) })
     end, { predicate = true }))
   end)
 end)
