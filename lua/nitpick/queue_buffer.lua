@@ -54,6 +54,12 @@ local open, details = default_open, no_details
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
 local ns = vim.api.nvim_create_namespace("nitpick_queue")
+-- Over render-markdown's heading colour, which would draw every PR's title alike.
+local TEXT_PRIORITY = 10000
+
+-- PR title colours: theme groups a colourscheme draws in distinct hues, linked
+-- (as defaults, so a colourscheme or user can set their own) rather than fixed.
+M.PALETTE = { "Function", "String", "Constant", "Statement", "Type", "Keyword", "@property", "DiagnosticWarn" }
 
 local KEYS = { "<CR>", "gx", "<M-c>", "<M-x>" }
 
@@ -167,7 +173,7 @@ function M.redraw(buf)
   vim.bo[buf].modified = false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   for _, h in ipairs(layout.highlights) do
-    vim.api.nvim_buf_set_extmark(buf, ns, h[1] - 1, h[2], { end_col = h[3], hl_group = h[4] })
+    vim.api.nvim_buf_set_extmark(buf, ns, h[1] - 1, h[2], { end_col = h[3], hl_group = h[4], priority = TEXT_PRIORITY })
   end
   state.rows = layout.rows
 end
@@ -225,7 +231,7 @@ function M.layout(entry, now, details_of)
         end
         row({})
         local first = #lines + 1
-        row({ { ("### #%d %s"):format(it.pr.number, it.pr.title) } })
+        row({ { "### " }, { ("#%d %s"):format(it.pr.number, it.pr.title), M.title_hl(it.pr.number) } })
         local about = {}
         if spec.by_author then
           about = { { "@" .. it.pr.author, "Identifier" }, { " \u{b7} ", "Comment" } }
@@ -258,6 +264,22 @@ function M.title(spec, entry)
   return table.concat(parts, " \u{b7} ")
 end
 
+--- The highlight group PR `number`'s title is drawn in: a hash of its number,
+--- not the number itself, so neighbouring PRs don't simply step through the colours.
+---@param number integer
+---@return string
+function M.title_hl(number)
+  local hash = tonumber(vim.fn.sha256(tostring(number)):sub(1, 8), 16)
+  return "NitpickQueuePr" .. (hash % #M.PALETTE + 1)
+end
+
+--- Link each title group to its palette entry, leaving one already set alone.
+local function define_highlights()
+  for i, link in ipairs(M.PALETTE) do
+    vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, { link = link, default = true })
+  end
+end
+
 --- How long ago `ms` milliseconds is, roughly.
 ---@param ms integer
 ---@return string
@@ -273,6 +295,11 @@ end
 function M.setup(opts)
   open = opts.open or default_open
   details = opts.details or no_details
+  define_highlights()
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = vim.api.nvim_create_augroup("nitpick_queue_highlights", { clear = true }),
+    callback = define_highlights,
+  })
   vim.api.nvim_create_autocmd("User", {
     group = vim.api.nvim_create_augroup("nitpick_queue_buffer", { clear = true }),
     pattern = "NitpickQueueChanged",

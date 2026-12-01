@@ -102,6 +102,28 @@ describe("queue_buffer.layout", function()
   end)
 end)
 
+describe("queue_buffer.title_hl", function()
+  it("picks a PR's title colour from the palette by a hash of its number, the same every time", function()
+    local seen = {}
+    for n = 1, 200 do
+      local hl = queue_buffer.title_hl(n)
+      assert.equals(hl, queue_buffer.title_hl(n))
+      assert.matches("^NitpickQueuePr%d+$", hl)
+      seen[hl] = true
+    end
+    assert.equals(#queue_buffer.PALETTE, vim.tbl_count(seen), "every colour gets used")
+    assert.are_not.equal(queue_buffer.title_hl(41), queue_buffer.title_hl(42), "neighbours aren't a colour cycle")
+  end)
+
+  it("colours each PR's heading, number and title, by its number", function()
+    local layout = queue_buffer.layout(ENTRY, 0, size)
+    local row = 6 -- "### #8505 PR 8505"
+    assert.is_true(vim.tbl_contains(layout.highlights, function(h)
+      return vim.deep_equal(h, { row, 4, #layout.lines[row], queue_buffer.title_hl(8505) })
+    end, { predicate = true }))
+  end)
+end)
+
 describe("queue_buffer.buffer", function()
   local saved, opened, marked
 
