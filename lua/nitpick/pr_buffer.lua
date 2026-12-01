@@ -8,6 +8,7 @@ local async = require("nitpick.async")
 local branch_pr = require("nitpick.branch_pr")
 local checkout = require("nitpick.checkout")
 local compose = require("nitpick.compose")
+local pr_colour = require("nitpick.pr_colour")
 local timeline = require("nitpick.timeline")
 
 local M = {}
@@ -736,7 +737,8 @@ function M.layout(pr, stack, now, show_bots, extra)
       {
         virt_text = {
           { current and "\u{25c9} " or "\u{25cb} ", current and "NitpickPrCurrent" or "Comment" },
-          { ("#%-" .. number_width .. "d  "):format(p.number), "NitpickPrNumber" },
+          pr_colour.banner(p.number),
+          { (" "):rep(number_width - #tostring(p.number) + 1) },
         },
         virt_text_pos = "inline",
       },
@@ -960,7 +962,6 @@ function M.setup(opts)
       NitpickPrLabel = "Comment",
       NitpickPrTitle = "Title",
       NitpickPrCurrent = "Special",
-      NitpickPrNumber = "Special",
       NitpickPrOpen = "DiagnosticOk",
       NitpickPrDraft = "Comment",
       NitpickPrMerged = "Special",

@@ -5,6 +5,7 @@
 -- a PR (setup's open), gx opens it in the browser, <M-c> marks it replied to
 -- and <M-x> mutes it.
 
+local pr_colour = require("nitpick.pr_colour")
 local queue = require("nitpick.queue")
 
 local M = {}
@@ -54,29 +55,8 @@ local open, details = default_open, no_details
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
 local ns = vim.api.nvim_create_namespace("nitpick_queue")
--- Over render-markdown's heading colour, which would draw every PR's number alike.
+-- Over render-markdown's heading colour, which would draw over each PR's banner.
 local TEXT_PRIORITY = 10000
-
--- PR number colours: Claude Code's session colours, then Tailwind's 600 shades of
--- the hues between them, so neighbouring entries in a list rarely share one.
-M.PALETTE = {
-  "#dc2626", -- red
-  "#6a9bcc", -- blue
-  "#16a34a", -- green
-  "#ca8a04", -- yellow
-  "#827dbd", -- purple
-  "#0891b2", -- cyan
-  "#c46686", -- pink
-  "#d97757", -- orange
-  "#65a30d", -- lime
-  "#059669", -- emerald
-  "#0d9488", -- teal
-  "#0284c7", -- sky
-  "#4f46e5", -- indigo
-  "#7c3aed", -- violet
-  "#c026d3", -- fuchsia
-  "#e11d48", -- rose
-}
 
 local KEYS = { "<CR>", "gx", "<M-c>", "<M-x>" }
 
@@ -248,7 +228,7 @@ function M.layout(entry, now, details_of)
         end
         row({})
         local first = #lines + 1
-        row({ { "### " }, { " #" .. it.pr.number .. " ", M.number_hl(it.pr.number) }, { " " .. it.pr.title } })
+        row({ { "### " }, pr_colour.banner(it.pr.number), { " " .. it.pr.title } })
         local about = {}
         if spec.by_author then
           about = { { "@" .. it.pr.author, "Identifier" }, { " \u{b7} ", "Comment" } }
@@ -281,23 +261,6 @@ function M.title(spec, entry)
   return table.concat(parts, " \u{b7} ")
 end
 
---- The highlight group PR `number` is drawn in: a hash of its number, not the
---- number itself, so neighbouring PRs don't simply step through the colours.
----@param number integer
----@return string
-function M.number_hl(number)
-  local hash = tonumber(vim.fn.sha256(tostring(number)):sub(1, 8), 16)
-  return "NitpickQueuePr" .. (hash % #M.PALETTE + 1)
-end
-
---- A banner group per palette colour, bold white on it as Claude Code draws a
---- session's, leaving one a colourscheme or user set alone.
-local function define_highlights()
-  for i, colour in ipairs(M.PALETTE) do
-    vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, { fg = "#ffffff", bg = colour, bold = true, default = true })
-  end
-end
-
 --- How long ago `ms` milliseconds is, roughly.
 ---@param ms integer
 ---@return string
@@ -313,11 +276,6 @@ end
 function M.setup(opts)
   open = opts.open or default_open
   details = opts.details or no_details
-  define_highlights()
-  vim.api.nvim_create_autocmd("ColorScheme", {
-    group = vim.api.nvim_create_augroup("nitpick_queue_highlights", { clear = true }),
-    callback = define_highlights,
-  })
   vim.api.nvim_create_autocmd("User", {
     group = vim.api.nvim_create_augroup("nitpick_queue_buffer", { clear = true }),
     pattern = "NitpickQueueChanged",

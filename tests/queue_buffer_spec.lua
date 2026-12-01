@@ -102,36 +102,12 @@ describe("queue_buffer.layout", function()
   end)
 end)
 
-describe("queue_buffer.number_hl", function()
-  after_each(function()
-    for i = 1, #queue_buffer.PALETTE do
-      vim.api.nvim_set_hl(0, "NitpickQueuePr" .. i, {})
-    end
-  end)
-
-  it("draws each palette colour as a banner, bold white on the colour, leaving one already set alone", function()
-    vim.api.nvim_set_hl(0, "NitpickQueuePr2", { fg = "#000001" })
-    queue_buffer.setup({})
-    local first = vim.api.nvim_get_hl(0, { name = "NitpickQueuePr1" })
-    assert.same({ tonumber(queue_buffer.PALETTE[1]:sub(2), 16), 0xffffff, true }, { first.bg, first.fg, first.bold })
-    assert.equals(1, vim.api.nvim_get_hl(0, { name = "NitpickQueuePr2" }).fg)
-  end)
-
-  it("picks a PR number's colour by a hash of it, the same every time, using every colour", function()
-    local seen = {}
-    for n = 1, 2000 do
-      local hl = queue_buffer.number_hl(n)
-      assert.equals(hl, queue_buffer.number_hl(n))
-      seen[hl] = true
-    end
-    assert.equals(#queue_buffer.PALETTE, vim.tbl_count(seen))
-  end)
-
-  it("colours each PR's number in its heading as a padded banner, the title left to the heading's colour", function()
+describe("queue_buffer's PR banners", function()
+  it("draws each PR's number in its heading as its banner, the title left to the heading's colour", function()
     local layout = queue_buffer.layout(ENTRY, 0, size)
     local row = 6 -- "###  #8505  PR 8505"
     assert.is_true(vim.tbl_contains(layout.highlights, function(h)
-      return vim.deep_equal(h, { row, 4, 11, queue_buffer.number_hl(8505) })
+      return vim.deep_equal(h, { row, 4, 11, require("nitpick.pr_colour").hl(8505) })
     end, { predicate = true }))
   end)
 end)
