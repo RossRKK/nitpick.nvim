@@ -1688,13 +1688,15 @@ local default_keys = {
 }
 
 --- Configure nitpick.nvim.
----@param opts? { verdict?: fun(): ("APPROVE"|"REQUEST_CHANGES"|"COMMENT"|nil), keys?: table<string, string|false>, yank_register?: string, on_stack_select?: fun(ref: nitpick.PrRef, row: nitpick.StackPr), show_bots?: string[] }
+---@param opts? { verdict?: fun(): ("APPROVE"|"REQUEST_CHANGES"|"COMMENT"|nil), keys?: table<string, string|false>, yank_register?: string, on_stack_select?: fun(ref: nitpick.PrRef, row: nitpick.StackPr), show_bots?: string[], pr_header?: fun(pr: nitpick.Pr): nitpick.HeaderRow[] }
 ---   verdict        status source for submit's review event; nil prompts via a picker.
 ---                  Wire it to triage.nvim's verdict to infer the event from triage.
 ---   keys           per-action left-hand side; see default_keys. false/"" disables one.
 ---   yank_register  register M.yank_drafts writes to; defaults to "+" (system clipboard).
 ---   on_stack_select  what <CR> on another PR's row of a PR buffer's stack does; defaults to opening it there.
 ---   show_bots      logins of bots whose comments a PR buffer shows; every other bot's are hidden.
+---   pr_header      rows a PR buffer adds under its status ({ label, chunks }), asked on each
+---                  render; pr_buffer.redraw(buf) shows new ones without a fetch.
 function M.setup(opts)
   M.opts = opts or {}
   local function set_hl()
@@ -1847,6 +1849,7 @@ function M.setup(opts)
     on_stack_select = M.opts.on_stack_select,
     keys = keys,
     show_bots = M.opts.show_bots,
+    header = M.opts.pr_header,
   })
 end
 

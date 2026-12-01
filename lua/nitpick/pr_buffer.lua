@@ -24,6 +24,7 @@ local write, spanning, fold_threads, remember_folds, unspell_generated, topic, q
 ---@field ref nitpick.PrRef
 ---@field client nitpick.PrClient
 ---@field pr nitpick.Pr? as last loaded, what edits are measured against
+---@field stack nitpick.Stack? as last drawn
 ---@field check_urls table<integer, string> check row's extmark id -> its URL
 ---@field stack_rows table<integer, nitpick.StackPr> stack row's extmark id -> its PR
 ---@field threads table<integer, nitpick.Thread> a thread's extmark id -> it
@@ -43,6 +44,17 @@ end
 -- Setup's choices: the keys that reply to and add a comment, and the bots whose comments still show.
 local keys = { reply = "<leader>ra", comment = "<leader>rc" }
 local shown_bots = {} ---@type table<string, boolean>
+
+---@class nitpick.HeaderRow a row a caller adds to the header
+---@field label string
+---@field chunks { [1]: string, [2]: string? }[] text and highlight pairs
+
+---@type fun(pr: nitpick.Pr): nitpick.HeaderRow[]
+local function no_header()
+  return {}
+end
+-- Setup's header: the caller's rows for a PR, asked on every render.
+local header = no_header
 
 local ns = vim.api.nvim_create_namespace("nitpick_pr")
 -- Marks with no highlight that follow edits: the rows bounding the title and
@@ -116,6 +128,16 @@ end
 function M.refresh(buf)
   if states[buf] and not vim.bo[buf].modified then
     M.load(buf)
+  end
+end
+
+--- Draw `buf`'s PR again as last loaded, unless it holds edits not yet saved:
+--- for when setup's header has new rows to show.
+---@param buf integer
+function M.redraw(buf)
+  local state = states[buf]
+  if state and state.pr and state.stack and not vim.bo[buf].modified then
+    M.render(buf, state.pr, state.stack, os.time())
   end
 end
 
@@ -370,7 +392,7 @@ end
 ---@param now integer
 function M.render(buf, pr, stack, now)
   remember_folds(buf)
-  local layout = M.layout(pr, stack, now, shown_bots)
+  local layout = M.layout(pr, stack, now, shown_bots, header(pr))
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, layout.lines)
   for _, space in ipairs({ ns, ns_regions, ns_checks, ns_stack, ns_threads, ns_comments, ns_bounds }) do
     vim.api.nvim_buf_clear_namespace(buf, space, 0, -1)
@@ -431,6 +453,7 @@ function M.render(buf, pr, stack, now)
     stack_rows[vim.api.nvim_buf_set_extmark(buf, ns_stack, row - 1, 0, {})] = p
   end
   states[buf].pr = pr
+  states[buf].stack = stack
   states[buf].check_urls = check_urls
   states[buf].stack_rows = stack_rows
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -676,8 +699,9 @@ local LISTED = { failed = true, running = true }
 ---@param stack nitpick.Stack
 ---@param now integer epoch seconds
 ---@param show_bots table<string, boolean>
+---@param extra? nitpick.HeaderRow[] drawn under the status
 ---@return nitpick.PrLayout
-function M.layout(pr, stack, now, show_bots)
+function M.layout(pr, stack, now, show_bots, extra)
   local lines, highlights, decorations, check_urls, stack_rows = {}, {}, {}, {}, {}
   local function row(chunks)
     local text = ""
@@ -727,6 +751,9 @@ function M.layout(pr, stack, now, show_bots)
 
   local state = STATE_TEXT[pr.state]
   row({ label("Status"), { state[1], state[2] }, { "  " .. pr.base .. " \u{2190} " .. pr.head, "NitpickPrBranch" } })
+  for _, r in ipairs(extra or {}) do
+    row({ label(r.label), unpack(r.chunks) })
+  end
   row({
     label("Author"),
     { "@" .. pr.author.login .. (pr.author.is_bot and " (bot)" or ""), "NitpickPrAuthor" },
@@ -909,14 +936,16 @@ function M.ago(seconds)
 end
 
 --- Register the PR buffers' name scheme, :NitpickPr and their highlights.
----@param opts { on_stack_select: fun(ref: nitpick.PrRef, row: nitpick.StackPr)?, keys: table<string, string|false>?, show_bots: string[]? }
+---@param opts { on_stack_select: fun(ref: nitpick.PrRef, row: nitpick.StackPr)?, keys: table<string, string|false>?, show_bots: string[]?, header: (fun(pr: nitpick.Pr): nitpick.HeaderRow[])? }
 ---   on_stack_select  what <CR> on another PR's row of the stack does
 ---   keys             nitpick's keys: reply and comment are bound in PR buffers too
 ---   show_bots        logins of bots whose comments show; every other bot's are hidden
+---   header           rows to add to a PR's header, under its status; redraw() shows new ones
 function M.setup(opts)
   if opts.on_stack_select then
     select_stack_pr = opts.on_stack_select
   end
+  header = opts.header or no_header
   for _, action in ipairs({ "reply", "comment" }) do
     if opts.keys and opts.keys[action] ~= nil then
       keys[action] = opts.keys[action]

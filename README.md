@@ -92,7 +92,10 @@ loaded. `<CR>` on another row opens that PR (`setup({ on_stack_select })`
 replaces this), `gx` opens it in the browser. Under the stack, the header shows
 the state, author, reviewers (as GitHub's Reviewers panel lists them, code
 owners shielded), merge state and checks, each failed or running check on its
-own row: `gd` there opens it.
+own row: `gd` there opens it. `setup({ pr_header = function(pr) ... end })`
+adds your own labelled rows under the state (`{ label = "Size", chunks = {
+{ text, hl }, ... } }`), asked on every render;
+`require("nitpick.pr_buffer").redraw(buf)` shows new ones without a fetch.
 
 Under the description, the conversation: comments on the PR, reviews' summaries
 and threads on the code (file and line, then the end of the diff hunk), the

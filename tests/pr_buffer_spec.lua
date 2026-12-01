@@ -166,6 +166,19 @@ describe("pr_buffer.layout", function()
     assert.equals("\u{2717}", virt(layout, 1).right_align:match("%S+$"), "the stack row rolls the checks up")
   end)
 
+  it("draws the rows a caller adds to the header under the status, labelled like the rest", function()
+    local p = make_pr()
+    local layout = pr_buffer.layout(p, alone(p), NOW, {}, {
+      { label = "Size", chunks = { { "+1", "Added" }, { " " }, { "-2", "Removed" } } },
+    })
+    assert.equals("Status: Open  main \u{2190} feat", layout.lines[4])
+    assert.equals("Size: +1 -2", layout.lines[5])
+    assert.matches("^Author: ", layout.lines[6])
+    assert.is_true(vim.tbl_contains(layout.highlights, function(h)
+      return vim.deep_equal(h, { 5, 6, 8, "Added" })
+    end, { predicate = true }))
+  end)
+
   it("drops the merge row once merged, and marks a bot author", function()
     local merged = make_pr({ state = "merged", author = { login = "mergify", is_bot = true } })
     merged.merge = nil
@@ -409,6 +422,27 @@ describe("a PR buffer", function()
     vim.api.nvim_win_set_cursor(0, { 1, 0 })
     vim.cmd("normal \r")
     assert.same({ ref = { owner = "o", name = "r", number = 9 }, title = "Use the thing" }, chosen)
+  end)
+
+  it("asks setup's header for its rows on each render, and redraws them without a fetch", function()
+    local size, asked = "+1 -2", nil
+    pr_buffer.setup({
+      header = function(pr)
+        asked = pr.ref
+        return { { label = "Size", chunks = { { size } } } }
+      end,
+    })
+    local buf = attached({ pr = make_pr() })
+    assert.same({ owner = "o", name = "r", number = 7 }, asked)
+    assert.is_true(vim.fn.search([[^Size: +1 -2$]], "n") > 0)
+    size = "+5 -2"
+    pr_buffer.redraw(buf)
+    assert.is_true(vim.fn.search([[^Size: +5 -2$]], "n") > 0)
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "Edited title" })
+    size = "+9 -9"
+    pr_buffer.redraw(buf)
+    assert.equals("Edited title", vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1], "an edit isn't redrawn away")
+    pr_buffer.setup({})
   end)
 end)
 
