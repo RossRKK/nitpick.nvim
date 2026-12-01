@@ -127,6 +127,14 @@ waits on its author. `mute(dir, pr)` drops it from the queue until you are
 next asked for by name. Both are kept on this machine, in
 `stdpath("state")/nitpick/queue_marks.json`.
 
+`require("nitpick.queue_buffer").buffer(dir)` gives a read-only buffer of the
+repo's queue, `nitpick://queue<repo root>`: both lists, each by tier, redrawn
+as the queue changes. `<CR>` hands the PR under the cursor to
+`setup({ open })` (default: open it in the browser), `gx` opens it in the
+browser, and `<M-c>`/`<M-x>` mark one of the review queue's PRs as replied or
+mute it. `setup({ columns })` draws your own chunks before each title, such as
+its diff size.
+
 ## Tests
 
 ```bash
