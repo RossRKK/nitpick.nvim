@@ -52,4 +52,11 @@ describe("the GitHub userscript", function()
     local text = "see #9272, owner/repo#12 and https://github.com/o/r/pull/8505 but not &#123; #0123 #1234567 #12ab"
     assert.same({ { 4, 9, 9272 }, { 21, 24, 12 }, { 57, 61, 8505 } }, userscript("matches", text))
   end)
+
+  it("finds a number split across texts, as React writes #{number}, ending where each part does", function()
+    assert.same(
+      { { { 0, 0 }, { 1, 5 }, 30000 }, { { 2, 20 }, { 3, 2 }, 12 } },
+      userscript("spans", "#", "30000", " and https://x/pull/", "12")
+    )
+  end)
 end)

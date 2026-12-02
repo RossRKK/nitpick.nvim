@@ -37,7 +37,7 @@ const FORMS = [/(?<!&)#([1-9]\d{0,5})(?!\w)/g, /(?<=\/pull\/)([1-9]\d{0,5})(?!\w
 const SKIP = "pre, code, table, textarea, script, style, [contenteditable]";
 
 if (typeof module !== "undefined") {
-  module.exports = { colour, matches };
+  module.exports = { colour, matches, spans };
 } else {
   watch(document);
 }
@@ -66,17 +66,19 @@ function watch(doc) {
 /** Replaces the page's highlights with one per palette colour, over every PR number's text. */
 async function highlight(doc) {
   const ranges = PALETTE.map(() => []);
-  for (const [node, from, to, number] of found(doc)) {
-    const range = doc.createRange();
-    range.setStart(node, from);
-    range.setEnd(node, to);
-    ranges[PALETTE.indexOf(await colour(number))].push(range);
+  for (const run of runs(doc)) {
+    for (const [[i, from], [j, to], number] of spans(run.map((node) => node.data))) {
+      const range = doc.createRange();
+      range.setStart(run[i], from);
+      range.setEnd(run[j], to);
+      ranges[PALETTE.indexOf(await colour(number))].push(range);
+    }
   }
   ranges.forEach((rs, i) => CSS.highlights.set(`nitpick-pr-${i}`, new Highlight(...rs)));
 }
 
-/** Each PR number in `doc`'s text outside SKIP, as [text node, start, end, number]. */
-function* found(doc) {
+/** `doc`'s text outside SKIP as runs of sibling text nodes, which React splits "#{number}" into. */
+function* runs(doc) {
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.nodeType === Node.ELEMENT_NODE
@@ -85,9 +87,32 @@ function* found(doc) {
           : NodeFilter.FILTER_SKIP
         : NodeFilter.FILTER_ACCEPT,
   });
+  let run = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    for (const m of matches(node.data)) yield [node, ...m];
+    if (run.length && !follows(node, run[run.length - 1])) {
+      yield run;
+      run = [];
+    }
+    run.push(node);
   }
+  if (run.length) yield run;
+}
+
+/** Whether text node `node` comes straight after `prev`, past only comments (React's "<!-- -->"). */
+function follows(node, prev) {
+  let sibling = node.previousSibling;
+  while (sibling && sibling.nodeType === Node.COMMENT_NODE) sibling = sibling.previousSibling;
+  return sibling === prev;
+}
+
+/** The PR numbers in `texts` read as one string, as [[text, start], [text, end], number]. */
+function spans(texts) {
+  const at = (offset) => {
+    let i = 0;
+    while (offset > texts[i].length) offset -= texts[i++].length;
+    return [i, offset];
+  };
+  return matches(texts.join("")).map(([from, to, number]) => [at(from), at(to), number]);
 }
 
 /** The PR numbers in `text`, in order, as [start, end, number]: the same rules as the config's pr_numbers. */
