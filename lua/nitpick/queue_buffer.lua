@@ -228,7 +228,7 @@ function M.layout(entry, now, details_of)
         end
         row({})
         local first = #lines + 1
-        row({ { "### " }, pr_colour.banner(it.pr.number), { " " .. it.pr.title } })
+        row({ { "### " }, { "#" .. it.pr.number, pr_colour.hl(it.pr.number) }, { " " .. it.pr.title } })
         local about = {}
         if spec.by_author then
           about = { { "@" .. it.pr.author, "Identifier" }, { " \u{b7} ", "Comment" } }

@@ -1,4 +1,4 @@
--- A PR's colour: picked by a hash of its number, its number drawn as a banner.
+-- A PR's colour: picked by a hash of its number, its number drawn as a pill.
 
 local assert = require("luassert")
 local pr_colour = require("nitpick.pr_colour")
@@ -27,8 +27,15 @@ describe("pr_colour", function()
     assert.equals(#pr_colour.PALETTE, vim.tbl_count(seen))
   end)
 
-  it("pads a PR's number as its banner", function()
-    assert.same({ " #8505 ", pr_colour.hl(8505) }, pr_colour.banner(8505))
+  it("draws a PR's number as a pill: the number in its banner between caps in the same colour", function()
+    local cap = pr_colour.cap_hl(8505)
+    assert.same({ { "\u{e0b6}", cap }, { "#8505", pr_colour.hl(8505) }, { "\u{e0b4}", cap } }, pr_colour.pill(8505))
+    assert.equals(pr_colour.hl(8505):match("%d+$"), cap:match("%d+$"))
+  end)
+
+  it("draws each palette colour's caps in that colour on the background", function()
+    local cap = vim.api.nvim_get_hl(0, { name = "NitpickPrCap1" })
+    assert.same({ tonumber(pr_colour.PALETTE[1]:sub(2), 16), nil }, { cap.fg, cap.bg })
   end)
 end)
 

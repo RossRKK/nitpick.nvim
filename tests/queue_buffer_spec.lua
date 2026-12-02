@@ -33,17 +33,17 @@ describe("queue_buffer.layout", function()
       "",
       "## back to you",
       "",
-      "###  #8505  PR 8505",
+      "### #8505 PR 8505",
       "@pat \u{b7} r8505",
       "+8505",
       "",
-      "###  #42  PR 42",
+      "### #42 PR 42",
       "@pat \u{b7} r42",
       "+42",
       "",
       "## needs you",
       "",
-      "###  #9371  PR 9371",
+      "### #9371 PR 9371",
       "@pat \u{b7} r9371",
       "+9371",
       "",
@@ -51,7 +51,7 @@ describe("queue_buffer.layout", function()
       "",
       "## waiting",
       "",
-      "###  #12  PR 12",
+      "### #12 PR 12",
       "r12",
       "+12",
     }, layout.lines)
@@ -103,11 +103,11 @@ describe("queue_buffer.layout", function()
 end)
 
 describe("queue_buffer's PR banners", function()
-  it("draws each PR's number in its heading as its banner, the title left to the heading's colour", function()
+  it("draws each PR's number in its heading in its colour, the title left to the heading's colour", function()
     local layout = queue_buffer.layout(ENTRY, 0, size)
-    local row = 6 -- "###  #8505  PR 8505"
+    local row = 6 -- "### #8505 PR 8505"
     assert.is_true(vim.tbl_contains(layout.highlights, function(h)
-      return vim.deep_equal(h, { row, 4, 11, require("nitpick.pr_colour").hl(8505) })
+      return vim.deep_equal(h, { row, 4, 9, require("nitpick.pr_colour").hl(8505) })
     end, { predicate = true }))
   end)
 end)
@@ -183,7 +183,7 @@ describe("queue_buffer.buffer", function()
     local buf = queue_buffer.buffer("/repo/wt")
     queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, { items = { item(1, 2) } })
     vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
-    assert.equals("###  #1  PR 1", vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1])
+    assert.equals("### #1 PR 1", vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1])
   end)
 
   it("turns another buffer into the queue and back, its filetype its own", function()

@@ -735,11 +735,10 @@ function M.layout(pr, stack, now, show_bots, extra)
     decorations[#decorations + 1] = {
       #lines,
       {
-        virt_text = {
-          { current and "\u{25c9} " or "\u{25cb} ", current and "NitpickPrCurrent" or "Comment" },
-          pr_colour.banner(p.number),
-          { (" "):rep(number_width - #tostring(p.number) + 1) },
-        },
+        virt_text = vim.list_extend(
+          { { current and "\u{25c9} " or "\u{25cb} ", current and "NitpickPrCurrent" or "Comment" } },
+          vim.list_extend(pr_colour.pill(p.number), { { (" "):rep(number_width - #tostring(p.number) + 1) } })
+        ),
         virt_text_pos = "inline",
       },
     }

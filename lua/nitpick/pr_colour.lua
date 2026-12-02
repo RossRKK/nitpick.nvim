@@ -1,8 +1,11 @@
 -- A PR's colour: one of a fixed palette, picked by a hash of its number, its
--- number drawn as a banner (bold white on the colour, as Claude Code draws a
--- session's) wherever a PR number is shown, so a PR looks the same everywhere.
+-- number drawn as a pill (bold white on the colour, between rounded caps, as
+-- GitHub draws a label) wherever a PR number is shown, so a PR looks the same
+-- everywhere.
 
 local M = {}
+
+local index -- defined below its callers
 
 -- Claude Code's session colours, then Tailwind's 600 shades of the hues between
 -- them, so neighbouring entries in a list rarely share one.
@@ -25,26 +28,45 @@ M.PALETTE = {
   "#e11d48", -- rose
 }
 
---- PR `number`'s number as a banner chunk: " #123 " in its colour.
+-- Nerd Fonts' powerline half circles, drawn in the colour on the background around it.
+M.CAPS = { "\u{e0b6}", "\u{e0b4}" }
+
+--- PR `number`'s number as a pill: virt_text chunks "#123" in its colour between its caps.
 ---@param number integer
----@return { [1]: string, [2]: string }
-function M.banner(number)
-  return { " #" .. number .. " ", M.hl(number) }
+---@return { [1]: string, [2]: string }[]
+function M.pill(number)
+  local cap = M.cap_hl(number)
+  return { { M.CAPS[1], cap }, { "#" .. number, M.hl(number) }, { M.CAPS[2], cap } }
 end
 
---- The highlight group PR `number` is drawn in: a hash of its number, not the
---- number itself, so neighbouring PRs don't simply step through the colours.
+--- The highlight group PR `number` is drawn in.
 ---@param number integer
 ---@return string
 function M.hl(number)
-  local hash = tonumber(vim.fn.sha256(tostring(number)):sub(1, 8), 16)
-  return "NitpickPrBanner" .. (hash % #M.PALETTE + 1)
+  return "NitpickPrBanner" .. index(number)
 end
 
---- A banner group per palette colour, leaving one a colourscheme or user set alone.
+--- The highlight group PR `number`'s pill caps are drawn in: its colour on the background.
+---@param number integer
+---@return string
+function M.cap_hl(number)
+  return "NitpickPrCap" .. index(number)
+end
+
+--- PR `number`'s colour's place in the palette: a hash of its number, not the
+--- number itself, so neighbouring PRs don't simply step through the colours.
+---@param number integer
+---@return integer
+function index(number)
+  local hash = tonumber(vim.fn.sha256(tostring(number)):sub(1, 8), 16)
+  return hash % #M.PALETTE + 1
+end
+
+--- A banner and cap group per palette colour, leaving one a colourscheme or user set alone.
 local function define()
   for i, colour in ipairs(M.PALETTE) do
     vim.api.nvim_set_hl(0, "NitpickPrBanner" .. i, { fg = "#ffffff", bg = colour, bold = true, default = true })
+    vim.api.nvim_set_hl(0, "NitpickPrCap" .. i, { fg = colour, default = true })
   end
 end
 
