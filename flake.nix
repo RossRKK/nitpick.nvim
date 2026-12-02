@@ -19,6 +19,8 @@
           # branch_spec drives real git and jj repos.
           pkgs.git
           pkgs.jujutsu
+          # pr_colour_spec runs the GitHub userscript.
+          pkgs.nodejs
         ];
         PLENARY_DIR = "${pkgs.vimPlugins.plenary-nvim}";
       };

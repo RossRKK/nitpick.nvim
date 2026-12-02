@@ -31,3 +31,25 @@ describe("pr_colour", function()
     assert.same({ " #8505 ", pr_colour.hl(8505) }, pr_colour.banner(8505))
   end)
 end)
+
+describe("the GitHub userscript", function()
+  local function userscript(...)
+    local done = vim.system({ "node", "tests/userscript.js", ... }, { text = true }):wait()
+    assert.equals(0, done.code, done.stderr)
+    return vim.json.decode(done.stdout)
+  end
+
+  it("gives each PR the colour nitpick does", function()
+    local numbers, want = {}, {}
+    for n = 1, 2000 do
+      numbers[n] = tostring(n)
+      want[n] = pr_colour.PALETTE[tonumber(pr_colour.hl(n):match("%d+$"))]
+    end
+    assert.same(want, userscript("colour", unpack(numbers)))
+  end)
+
+  it("finds #123 and a PR URL's number, but not an entity, a leading zero, 7 digits or a word", function()
+    local text = "see #9272, owner/repo#12 and https://github.com/o/r/pull/8505 but not &#123; #0123 #1234567 #12ab"
+    assert.same({ { 4, 9, 9272 }, { 21, 24, 12 }, { 57, 61, 8505 } }, userscript("matches", text))
+  end)
+end)

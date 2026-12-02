@@ -138,6 +138,14 @@ Each PR's number is drawn as a banner, bold white on one of 16 colours picked by
 your own lines under each PR, such as its diff size. `attach(buf, dir)` makes
 any buffer show the queue, and `detach(buf)` hands it back.
 
+## On GitHub
+
+[`userscript/nitpick-pr-colour.user.js`][userscript] draws each PR number on
+github.com (`#123`, and the number in a `…/pull/123` URL) in the colour nitpick
+gives it, white on the colour, outside code, diffs and tables. Install it in
+[Tampermonkey][] from its raw URL; it updates from `main`. It draws through the
+CSS Custom Highlight API, so it never edits GitHub's own DOM.
+
 ## Tests
 
 ```bash
@@ -153,3 +161,5 @@ fixtures (`tests/fixtures`), its header, and saving through a stand-in client.
 [triage.nvim]: https://github.com/RossRKK/triage.nvim
 [lazy.nvim]: https://github.com/folke/lazy.nvim
 [gh]: https://cli.github.com/
+[userscript]: https://raw.githubusercontent.com/RossRKK/nitpick.nvim/main/userscript/nitpick-pr-colour.user.js
+[Tampermonkey]: https://www.tampermonkey.net/
