@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nitpick PR colours
 // @namespace    https://github.com/RossRKK/nitpick.nvim
-// @version      1.1.0
+// @version      1.2.0
 // @description  Draws each PR number on GitHub as a pill in the colour nitpick.nvim gives it.
 // @match        https://github.com/*
 // @grant        none
@@ -40,7 +40,7 @@ const PART = /^\s*#?\d*\s*$/;
 const SKIP = "pre, code, table, textarea, script, style, [contenteditable], [data-nitpick-pill]";
 
 if (typeof module !== "undefined") {
-  module.exports = { colour, matches, pieces, whole };
+  module.exports = { colour, matches, plan, whole };
 } else {
   watch(document);
 }
@@ -83,13 +83,14 @@ function follow(event) {
 
 /**
  * Draws every PR number in `doc` as a pill: an element whose whole text is the number is styled
- * itself, and a number inside longer text is split out of its text node into a pill of ours.
- * React keeps its own text nodes where they are, so it never trips over a moved node; when it
- * rewrites one we split, the pieces we added are taken away and the new text is drawn again.
+ * itself, and a number inside longer text is moved out of React's text nodes into a pill of ours
+ * after them. React's nodes keep their place, emptied where need be, so it never trips over a
+ * moved node; when it rewrites one, the rest get their text back, ours go, and it's drawn again.
  */
 async function draw(doc, page) {
   for (const split of page.splits) {
-    if (!split.node.isConnected || split.node.data !== split.prefix) {
+    if (split.touched.some(({ node, now }) => !node.isConnected || node.data !== now)) {
+      for (const { node, was, now } of split.touched) if (node.data === now) node.data = was;
       split.added.forEach((n) => n.remove());
       page.splits.delete(split);
     }
@@ -97,11 +98,13 @@ async function draw(doc, page) {
 
   const marks = new Map();
   const splits = [];
-  for (const node of texts(doc)) {
+  for (const run of runs(doc)) {
+    const datas = run.map((node) => node.data);
+    const parent = run[0].parentElement;
     // Only a "#", digits or both can be part of an element that is wholly a PR number.
-    const number = PART.test(node.data) ? whole(node.parentElement.textContent) : undefined;
-    if (number !== undefined) marks.set(node.parentElement, number);
-    else if (matches(node.data).length) splits.push({ node, data: node.data });
+    const number = PART.test(datas.join("")) ? whole(parent.textContent) : undefined;
+    if (number !== undefined) marks.set(parent, number);
+    else if (matches(datas.join("")).length) splits.push({ run, datas });
   }
 
   const index = async (number) => PALETTE.indexOf(await colour(number));
@@ -113,25 +116,26 @@ async function draw(doc, page) {
   for (const [el, number] of marks) mark(el, colours.get(el), linked(el) ? undefined : href(number));
   page.marked = new Set(marks.keys());
 
-  for (const { node, data } of splits) {
+  for (const { run, datas } of splits) {
+    const { kept, added } = plan(datas);
     const parts = await Promise.all(
-      pieces(data).map(async (p) => (typeof p === "string" ? p : { ...p, colour: await index(p.number) })),
+      added.map(async (p) => (typeof p === "string" ? p : { ...p, colour: await index(p.number) })),
     );
     // The page may have changed while the colours were worked out; the next draw sees it.
-    if (!node.isConnected || node.data !== data) continue;
-    const inLink = linked(node.parentElement);
-    const [prefix, ...rest] = parts;
-    const added = rest.map((p) =>
+    if (run.some((node, i) => !node.isConnected || node.data !== datas[i])) continue;
+    const inLink = linked(run[0].parentElement);
+    const nodes = parts.map((p) =>
       typeof p === "string" ? doc.createTextNode(p) : pill(doc, p, inLink || !p.text.startsWith("#") ? undefined : href(p.number)),
     );
-    node.after(...added);
-    node.data = prefix;
-    page.splits.add({ node, prefix, added });
+    run[run.length - 1].after(...nodes);
+    const touched = run.map((node, i) => ({ node, was: datas[i], now: kept[i] })).filter(({ was, now }) => was !== now);
+    for (const { node, now } of touched) node.data = now;
+    page.splits.add({ touched, added: nodes });
   }
 }
 
-/** `doc`'s text nodes outside SKIP. */
-function* texts(doc) {
+/** `doc`'s text outside SKIP as runs of sibling text nodes, which React splits "#{number}" into. */
+function* runs(doc) {
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.nodeType === Node.ELEMENT_NODE
@@ -140,7 +144,22 @@ function* texts(doc) {
           : NodeFilter.FILTER_SKIP
         : NodeFilter.FILTER_ACCEPT,
   });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) yield node;
+  let run = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (run.length && !follows(node, run[run.length - 1])) {
+      yield run;
+      run = [];
+    }
+    run.push(node);
+  }
+  if (run.length) yield run;
+}
+
+/** Whether text node `node` comes straight after `prev`, past only comments (React's "<!-- -->"). */
+function follows(node, prev) {
+  let sibling = node.previousSibling;
+  while (sibling && sibling.nodeType === Node.COMMENT_NODE) sibling = sibling.previousSibling;
+  return sibling === prev;
 }
 
 /** A pill of ours for PR number `part`, a link to `href` when there is one. */
@@ -168,6 +187,21 @@ function unmark(el) {
 /** Whether `el` is in, or holds, a link already. */
 function linked(el) {
   return Boolean(el.closest("a") || el.querySelector("a"));
+}
+
+/**
+ * How to draw a run of sibling texts `datas`, read as one, with its PR numbers as pills: the text
+ * each node keeps (what comes before the first number), and the pieces to add after the last node.
+ */
+function plan(datas) {
+  const [before, ...added] = pieces(datas.join(""));
+  let at = 0;
+  const kept = datas.map((data) => {
+    const keep = data.slice(0, Math.max(0, before.length - at));
+    at += data.length;
+    return keep;
+  });
+  return { kept, added: added.filter((p) => p !== "") };
 }
 
 /** `text` split around its PR numbers: strings alternating with { number, text }, a string first and last. */

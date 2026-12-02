@@ -53,11 +53,18 @@ describe("the GitHub userscript", function()
     assert.same({ { 4, 9, 9272 }, { 21, 24, 12 }, { 57, 61, 8505 } }, userscript("matches", text))
   end)
 
-  it("splits text around its PR numbers, so each can be drawn as a pill", function()
-    assert.same(
-      { "Fix ", { number = 12, text = "#12" }, " and https://x/pull/", { number = 3, text = "3" }, "." },
-      userscript("pieces", "Fix #12 and https://x/pull/3.")
-    )
+  it("moves each PR number into a pill after the texts, and leaves each text what came before", function()
+    assert.same({
+      kept = { "Fix " },
+      added = { { number = 12, text = "#12" }, " and https://x/pull/", { number = 3, text = "3" }, "." },
+    }, userscript("plan", "Fix #12 and https://x/pull/3."))
+  end)
+
+  it("draws a number React writes across texts, as #{number} in longer text", function()
+    assert.same({
+      kept = { "Stack ", "", "" },
+      added = { { number = 9132, text = "#9132" }, " · pj/branch" },
+    }, userscript("plan", "Stack #", "9132", " · pj/branch"))
   end)
 
   it("knows an element is wholly a PR number, past spaces, but not with other text", function()
