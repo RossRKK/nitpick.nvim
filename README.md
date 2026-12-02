@@ -141,10 +141,11 @@ any buffer show the queue, and `detach(buf)` hands it back.
 ## On GitHub
 
 [`userscript/nitpick-pr-colour.user.js`][userscript] draws each PR number on
-github.com (`#123`, and the number in a `…/pull/123` URL) in the colour nitpick
-gives it, white on the colour, outside code, diffs and tables. Install it in
-[Tampermonkey][] from its raw URL; it updates from `main`. It draws through the
-CSS Custom Highlight API, so it never edits GitHub's own DOM.
+github.com (`#123`, and the number in a `…/pull/123` URL) as a pill in the
+colour nitpick gives it, bold white on the colour, outside code, diffs and
+tables. A `#123` outside a link opens its PR. Install it in [Tampermonkey][]
+from its raw URL; it updates from `main`. It only adds nodes of its own beside
+the text React manages, and takes them away when React rewrites that text.
 
 ## Tests
 
