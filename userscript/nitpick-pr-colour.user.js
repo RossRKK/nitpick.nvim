@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nitpick PR colours
 // @namespace    https://github.com/RossRKK/nitpick.nvim
-// @version      1.2.1
+// @version      1.2.2
 // @description  Draws each PR number on GitHub as a pill in the colour nitpick.nvim gives it.
 // @match        https://github.com/*
 // @grant        none
@@ -37,11 +37,13 @@ const FORMS = [/(?<!&)#([1-9]\d{0,5})(?!\w)/g, /(?<=\/pull\/)([1-9]\d{0,5})(?!\w
 const PART = /^\s*#?\d*\s*$/;
 
 // Code, diffs (tables) and text being typed, where "#123" is rarely a PR and pages are largest; and our own pills.
-// Suggestion lists too: GitHub's autocomplete ranges into their texts by the offsets it rendered, and throws once a split shortens one.
-const SKIP = "pre, code, table, textarea, script, style, [contenteditable], [role=listbox], [data-nitpick-pill]";
+const SKIP = "pre, code, table, textarea, script, style, [contenteditable], [data-nitpick-pill]";
+
+// Rendered markdown, which React inserts as HTML and never reads back: elsewhere React's code may hold offsets into its texts, which a split breaks.
+const SPLITTABLE = ".markdown-body";
 
 if (typeof module !== "undefined") {
-  module.exports = { colour, matches, plan, whole };
+  module.exports = { colour, drawing, matches, plan, whole };
 } else {
   watch(document);
 }
@@ -84,9 +86,9 @@ function follow(event) {
 
 /**
  * Draws every PR number in `doc` as a pill: an element whose whole text is the number is styled
- * itself, and a number inside longer text is moved out of React's text nodes into a pill of ours
- * after them. React's nodes keep their place, emptied where need be, so it never trips over a
- * moved node; when it rewrites one, the rest get their text back, ours go, and it's drawn again.
+ * itself, and a number inside longer text of SPLITTABLE is moved out of its text nodes into a pill
+ * of ours after them. The nodes keep their place, emptied where need be, so nothing trips over a
+ * moved node; when one is rewritten, the rest get their text back, ours go, and it's drawn again.
  */
 async function draw(doc, page) {
   for (const split of page.splits) {
@@ -102,10 +104,9 @@ async function draw(doc, page) {
   for (const run of runs(doc)) {
     const datas = run.map((node) => node.data);
     const parent = run[0].parentElement;
-    // Only a "#", digits or both can be part of an element that is wholly a PR number.
-    const number = PART.test(datas.join("")) ? whole(parent.textContent) : undefined;
-    if (number !== undefined) marks.set(parent, number);
-    else if (matches(datas.join("")).length) splits.push({ run, datas });
+    const how = drawing(datas, () => parent.textContent, Boolean(parent.closest(SPLITTABLE)));
+    if (how?.kind === "mark") marks.set(parent, how.number);
+    else if (how?.kind === "split") splits.push({ run, datas });
   }
 
   const index = async (number) => PALETTE.indexOf(await colour(number));
@@ -188,6 +189,19 @@ function unmark(el) {
 /** Whether `el` is in, or holds, a link already. */
 function linked(el) {
   return Boolean(el.closest("a") || el.querySelector("a"));
+}
+
+/**
+ * How to draw a run of sibling texts `datas`: { kind: "mark", number } when its element, whose text
+ * `elementText` gives, is wholly a PR number; { kind: "split" } when it holds one and `splittable`.
+ */
+function drawing(datas, elementText, splittable) {
+  const text = datas.join("");
+  // Only a "#", digits or both can be part of an element that is wholly a PR number.
+  const number = PART.test(text) ? whole(elementText()) : undefined;
+  if (number !== undefined) return { kind: "mark", number };
+  if (splittable && matches(text).length) return { kind: "split" };
+  return undefined;
 }
 
 /**

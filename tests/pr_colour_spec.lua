@@ -74,6 +74,12 @@ describe("the GitHub userscript", function()
     }, userscript("plan", "Stack #", "9132", " · pj/branch"))
   end)
 
+  it("marks an element wholly a PR number anywhere, but splits longer text only where it may", function()
+    assert.same({ kind = "mark", number = 9520 }, userscript("drawing", "false", "#9520", "#", "9520"))
+    assert.same({ kind = "split" }, userscript("drawing", "true", "Fix #12 bug", "Fix #12 bug"))
+    assert.equals(vim.NIL, userscript("drawing", "false", "Fix #12 bug", "Fix #12 bug"))
+  end)
+
   it("knows an element is wholly a PR number, past spaces, but not with other text", function()
     assert.same({ 30000, vim.NIL, vim.NIL }, userscript("whole", " #30000 ", "#12 merged", "/pull/12"))
   end)
