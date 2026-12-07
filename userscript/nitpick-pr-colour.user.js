@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nitpick PR colours
 // @namespace    https://github.com/RossRKK/nitpick.nvim
-// @version      1.2.0
+// @version      1.2.1
 // @description  Draws each PR number on GitHub as a pill in the colour nitpick.nvim gives it.
 // @match        https://github.com/*
 // @grant        none
@@ -37,7 +37,8 @@ const FORMS = [/(?<!&)#([1-9]\d{0,5})(?!\w)/g, /(?<=\/pull\/)([1-9]\d{0,5})(?!\w
 const PART = /^\s*#?\d*\s*$/;
 
 // Code, diffs (tables) and text being typed, where "#123" is rarely a PR and pages are largest; and our own pills.
-const SKIP = "pre, code, table, textarea, script, style, [contenteditable], [data-nitpick-pill]";
+// Suggestion lists too: GitHub's autocomplete ranges into their texts by the offsets it rendered, and throws once a split shortens one.
+const SKIP = "pre, code, table, textarea, script, style, [contenteditable], [role=listbox], [data-nitpick-pill]";
 
 if (typeof module !== "undefined") {
   module.exports = { colour, matches, plan, whole };
