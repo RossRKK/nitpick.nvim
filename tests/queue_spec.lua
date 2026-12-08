@@ -1025,3 +1025,210 @@ describe("queue.fetching", function()
     assert.is_false(rq.fetching("/elsewhere"), "outside a repo there is nothing to fetch")
   end)
 end)
+
+describe("queue.issues", function()
+  local target = { owner = "O", repo = "r", number = 7, head_oid = "H1" }
+
+  local function outbox_pr(over)
+    return vim.tbl_extend("force", { number = 7, failing = {}, threads = {} }, over)
+  end
+
+  local function said(...)
+    return vim.tbl_map(function(author)
+      return { author = author, body = "from " .. author }
+    end, { ... })
+  end
+
+  it("finds nothing on a PR with nothing wrong", function()
+    assert.same({}, rq.issues(outbox_pr({ mergeable = "MERGEABLE" }), target, "Me"))
+  end)
+
+  it("finds a conflict", function()
+    assert.same(
+      { { kind = "conflict", pr = target, id = "conflict" } },
+      rq.issues(outbox_pr({ mergeable = "CONFLICTING" }), target, "Me")
+    )
+  end)
+
+  it("finds each check that failed on the head, not one cancelled, timed out or still running", function()
+    local issues = rq.issues(
+      outbox_pr({
+        failing = {
+          { name = "lint", url = "https://ci/lint", result = "FAILURE" },
+          { name = "ci/legacy", result = "ERROR" },
+          { name = "test", result = "CANCELLED" },
+          { name = "e2e", result = "TIMED_OUT" },
+        },
+      }),
+      target,
+      "Me"
+    )
+    assert.same({
+      { kind = "check", pr = target, id = "check:lint", name = "lint", url = "https://ci/lint" },
+      { kind = "check", pr = target, id = "check:ci/legacy", name = "ci/legacy" },
+    }, issues)
+  end)
+
+  it("finds each open thread someone else has the last word in", function()
+    local issues = rq.issues(
+      outbox_pr({
+        threads = {
+          { id = "PRRT_1", resolved = false, outdated = false, path = "a.lua", line = 3, comments = said("me", "pat") },
+          { id = "PRRT_2", resolved = false, outdated = false, comments = said("pat", "ME") },
+          { id = "PRRT_3", resolved = true, outdated = false, comments = said("pat") },
+          { id = "PRRT_4", resolved = false, outdated = true, comments = said("pat") },
+        },
+      }),
+      target,
+      "Me"
+    )
+    assert.same({
+      {
+        kind = "thread",
+        pr = target,
+        id = "thread:PRRT_1",
+        path = "a.lua",
+        line = 3,
+        comments = said("me", "pat"),
+      },
+    }, issues)
+  end)
+
+  it("puts the issues that change the whole PR first", function()
+    local issues = rq.issues(
+      outbox_pr({
+        mergeable = "CONFLICTING",
+        failing = { { name = "lint", result = "FAILURE" } },
+        threads = { { id = "T", resolved = false, outdated = false, comments = said("pat") } },
+      }),
+      target,
+      "Me"
+    )
+    assert.same({ "conflict", "check:lint", "thread:T" }, vim.tbl_map(function(i)
+      return i.id
+    end, issues))
+  end)
+end)
+
+describe("queue.resolver_pr", function()
+  it("is the PR as a resolver is given it, stacked when it targets another branch", function()
+    local ctx = { repo = { owner = "O", name = "r" }, default_branch = "main", dir = "/repo" }
+    local p = { number = 7, head = "feat-2", head_oid = "H1", base = "feat-1" }
+    assert.same({
+      owner = "O",
+      repo = "r",
+      number = 7,
+      head_ref = "feat-2",
+      head_oid = "H1",
+      base_ref = "feat-1",
+      stacked = true,
+      dir = "/repo",
+    }, rq.resolver_pr(p, ctx))
+    assert.is_false(rq.resolver_pr(vim.tbl_extend("force", p, { base = "main" }), ctx).stacked)
+  end)
+end)
+
+describe("queue.watch_outbox", function()
+  local saved, path, calls
+
+  before_each(function()
+    saved = { file = rq.WATCH_FILE, refresh = rq.refresh, fetching = rq.fetching }
+    path = vim.fn.tempname() .. "/watch.json"
+    rq.WATCH_FILE = path
+    calls = {}
+    rq.refresh = function() end
+    rq.fetching = function()
+      return false
+    end
+  end)
+
+  after_each(function()
+    rq.WATCH_FILE, rq.refresh, rq.fetching = saved.file, saved.refresh, saved.fetching
+    rq.setup({})
+    vim.fn.delete(vim.fs.dirname(path), "rf")
+  end)
+
+  local CTX = { me = "me", repo = { owner = "O", name = "r" }, default_branch = "main", dir = "/repo" }
+
+  --- An outbox of PR 7 failing lint and PR 8 with a thread, PR 8 a draft.
+  local function outbox()
+    local function item(number, tier, over)
+      return {
+        pr = vim.tbl_extend("force", {
+          number = number,
+          head = "feat-" .. number,
+          head_oid = "H" .. number,
+          base = "main",
+          failing = {},
+          threads = {},
+        }, over),
+        verdict = { tier = tier, reason = "r" .. number },
+      }
+    end
+    return {
+      item(7, 1, { failing = { { name = "lint", result = "FAILURE" } } }),
+      item(8, 3, { threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "pat", body = "?" } } } } }),
+    }
+  end
+
+  local function resolver(issue, done)
+    calls[#calls + 1] = { id = issue.id, number = issue.pr.number, done = done }
+  end
+
+  it("runs nothing, marks nothing and keeps nothing without a resolver", function()
+    rq.setup({})
+    local items = outbox()
+    rq.watch_outbox(items, CTX)
+    assert.is_nil(items[1].watch)
+    assert.is_nil(items[2].watch)
+    assert.equals(0, vim.fn.filereadable(path))
+  end)
+
+  it("hands each PR's issues to setup's resolver, marking each item with them", function()
+    rq.setup({ resolver = resolver })
+    local items = outbox()
+    rq.watch_outbox(items, CTX)
+    assert.same({ { "check:lint", 7 }, { "thread:T", 8 } }, vim.tbl_map(function(c)
+      return { c.id, c.number }
+    end, calls))
+    assert.same(rq.resolver_pr(items[1].pr, CTX), items[1].watch.target)
+    assert.same({ "resolving" }, vim.tbl_map(function(m)
+      return m.status.state
+    end, items[1].watch.marks))
+  end)
+
+  it("puts a PR with a report back to fix, and refetches when a resolution lands", function()
+    local refreshed = {}
+    rq.refresh = function(dir)
+      refreshed[#refreshed + 1] = dir
+    end
+    rq.setup({ resolver = resolver })
+    rq.watch_outbox(outbox(), CTX)
+    calls[2].done({ kind = "reported", report = "not a typo" })
+    assert.same({ "/repo" }, refreshed)
+    local items = outbox()
+    rq.watch_outbox(items, CTX)
+    assert.same({ 1, "a resolver report needs you, r8" }, { items[2].verdict.tier, items[2].verdict.reason })
+    assert.same({ 1, "r7" }, { items[1].verdict.tier, items[1].verdict.reason }, "already to fix: said once")
+  end)
+
+  it("refetches after a fetch in flight when a resolution lands, which began before it", function()
+    local refreshed = {}
+    rq.fetching = function()
+      return true
+    end
+    rq.refresh = function(dir, cb)
+      refreshed[#refreshed + 1] = { dir, cb ~= nil }
+      if cb then
+        rq.fetching = function()
+          return false
+        end
+        cb()
+      end
+    end
+    rq.setup({ resolver = resolver })
+    rq.watch_outbox(outbox(), CTX)
+    calls[1].done({ kind = "fixed", sha = "F7" })
+    assert.same({ { "/repo", true }, { "/repo", false } }, refreshed)
+  end)
+end)

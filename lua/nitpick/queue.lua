@@ -45,11 +45,15 @@
 
 local M = {}
 
-local epoch = require("nitpick.pr").epoch
+local pr_api = require("nitpick.pr")
+local watch = require("nitpick.watch")
+local epoch = pr_api.epoch
 
 -- setup()'s hook for what a caller shows of each listed PR (its diff size, say),
 -- run inside the fetch's coroutine.
 local annotate ---@type fun(dir: string, prs: nitpick.queue.PR[])?
+-- setup()'s resolver, watching the outbox; none without one.
+local watcher ---@type nitpick.watch.Watcher?
 local main_root, mark -- defined below their callers
 
 -- ---------------------------------------------------------------------------
@@ -476,6 +480,7 @@ end
 ---@field open_refs table<string, true> ref_key()s of the open PRs among the `Depends-On`s
 
 local CHECKS_FAILED = { FAILURE = true, ERROR = true }
+local TO_FIX = 1
 local CHECKS_PENDING = { PENDING = true, EXPECTED = true }
 
 --- What's holding up one of my own PRs. Unlike classify_inbox(), never nil: every
@@ -561,7 +566,7 @@ function M.classify_outbox(pr, ctx)
     return verdict(3, vim.list_extend(finish, fix))
   end
   if #fix > 0 then
-    return verdict(1, vim.list_extend(fix, finish))
+    return verdict(TO_FIX, vim.list_extend(fix, finish))
   end
   -- Queued (or auto-merging) lands without me: loose ends don't hold it up.
   if pr.queue then
@@ -637,6 +642,89 @@ function M.below(pr, ctx)
     end
   end
   return out
+end
+
+-- Check results that say the code failed it; a cancelled, timed-out or blocked
+-- run says nothing about the code.
+local CHECK_FAILURES = { FAILURE = true, ERROR = true }
+
+--- What a resolver could fix on one of my PRs, `target` as the resolver is
+--- given it, the PR-wide issues first: a conflict, then each check that
+--- failed on the head, then each thread someone else has the last word in.
+---@param pr nitpick.queue.PR
+---@param target nitpick.resolver.PR
+---@param me string
+---@return nitpick.resolver.Issue[]
+function M.issues(pr, target, me)
+  local issues = {} ---@type nitpick.resolver.Issue[]
+  if pr.mergeable == "CONFLICTING" then
+    issues[#issues + 1] = { kind = "conflict", pr = target, id = "conflict" }
+  end
+  for _, c in ipairs(pr.failing) do
+    if CHECK_FAILURES[c.result] then
+      issues[#issues + 1] = { kind = "check", pr = target, id = "check:" .. c.name, name = c.name, url = c.url }
+    end
+  end
+  for _, t in ipairs(pr.threads) do
+    if M.unanswered(t, lower(me)) then
+      issues[#issues + 1] = {
+        kind = "thread",
+        pr = target,
+        id = watch.THREAD_PREFIX .. t.id,
+        path = t.path,
+        line = t.line,
+        comments = t.comments,
+      }
+    end
+  end
+  return issues
+end
+
+--- One of my PRs as a resolver is given it.
+---@param pr nitpick.queue.PR
+---@param ctx { repo: { owner: string, name: string }, default_branch: string?, dir: string }
+---@return nitpick.resolver.PR
+function M.resolver_pr(pr, ctx)
+  return {
+    owner = ctx.repo.owner,
+    repo = ctx.repo.name,
+    number = pr.number,
+    head_ref = pr.head,
+    head_oid = pr.head_oid,
+    base_ref = pr.base,
+    stacked = ctx.default_branch ~= nil and pr.base ~= ctx.default_branch,
+    dir = ctx.dir,
+  }
+end
+
+--- Hand the outbox's issues to setup's resolver, if there is one, and mark
+--- each item with what became of them. A PR with a report for me goes back to
+--- fix, whatever else it's waiting on.
+---@param outbox nitpick.queue.Item[]
+---@param ctx { me: string, repo: { owner: string, name: string }, default_branch: string?, dir: string } dir: the main worktree root
+function M.watch_outbox(outbox, ctx)
+  if not watcher then
+    return
+  end
+  local observed = {}
+  for i, it in ipairs(outbox) do
+    local target = M.resolver_pr(it.pr, ctx)
+    observed[i] = { pr = target, issues = M.issues(it.pr, target, ctx.me) }
+  end
+  watcher.observe(ctx.repo, observed)
+  for i, it in ipairs(outbox) do
+    local marks = watcher.marks(observed[i].pr)
+    it.watch = { target = observed[i].pr, marks = marks }
+    local reported = vim.iter(marks):any(function(m)
+      return m.status.state == "reported"
+    end)
+    if reported and it.verdict.tier ~= TO_FIX then
+      it.verdict = vim.tbl_extend("force", it.verdict, {
+        tier = TO_FIX,
+        reason = "a resolver report needs you, " .. it.verdict.reason,
+      })
+    end
+  end
 end
 
 --- Verdicts in display order: tier, then newest PR first.
@@ -1263,7 +1351,11 @@ local function repo_of(dir)
   return { owner = info.owner.login, name = info.name }
 end
 
----@alias nitpick.queue.Item { pr: nitpick.queue.PR, verdict: nitpick.queue.Verdict }
+---@alias nitpick.queue.Item { pr: nitpick.queue.PR, verdict: nitpick.queue.Verdict, watch: nitpick.queue.Watched? }
+
+---@class nitpick.queue.Watched what push and watch made of an outbox PR (watch_outbox())
+---@field target nitpick.resolver.PR the PR as its resolver is given it
+---@field marks nitpick.watch.Mark[]
 
 --- Full PR nodes for `numbers`, fetched in parallel batches of 10.
 ---@param repo { owner: string, name: string }
@@ -1423,6 +1515,8 @@ function M.fetch(dir)
       }),
     }
   end
+
+  M.watch_outbox(outbox, { me = me, repo = repo, default_branch = default_branch, dir = dir })
 
   local listed = {}
   for _, list in ipairs({ inbox, outbox }) do
@@ -1642,10 +1736,42 @@ end
 
 local timer ---@type uv.uv_timer_t?
 
+-- Where push and watch keeps what became of each issue.
+M.WATCH_FILE = vim.fn.stdpath("state") .. "/nitpick/watch.json"
+
+--- Fetch `dir`'s repo again, after any fetch in flight: a resolution changed
+--- what the outbox shows, and that fetch began before it.
+---@param dir string
+local function refetch(dir)
+  if M.fetching(dir) then
+    M.refresh(dir, function()
+      M.refresh(dir)
+    end)
+  else
+    M.refresh(dir)
+  end
+end
+
 --- Start the background refresh.
----@param opts? { annotate: fun(dir: string, prs: nitpick.queue.PR[])? }
+---@param opts? { annotate: fun(dir: string, prs: nitpick.queue.PR[])?, resolver: nitpick.resolver.Resolver? }
+---   annotate  adds what a caller shows of each listed PR, inside the fetch's coroutine
+---   resolver  push and watch: given each issue found on my open PRs (see nitpick.watch)
 function M.setup(opts)
-  annotate = (opts or {}).annotate
+  opts = opts or {}
+  annotate = opts.annotate
+  watcher = opts.resolver
+      and watch.new({
+        resolver = opts.resolver,
+        store = require("nitpick.watch_store").new(M.WATCH_FILE),
+        github = {
+          reply = function(thread_id, body)
+            return pr_api.write_comment("reply", thread_id, body)
+          end,
+          resolve_thread = pr_api.resolve_thread,
+        },
+        on_change = refetch,
+      })
+    or nil
   if timer then
     return
   end
