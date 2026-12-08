@@ -3,7 +3,9 @@
 -- by tier, most pressing first, each PR a few lines laid out the same way. Your
 -- team's PRs are only counted. Redrawn whenever they change. <CR> opens a PR
 -- (setup's open), gx opens it in the browser, <M-c> marks an inbox PR replied
--- to and <M-x> mutes it.
+-- to and <M-x> mutes it. With a resolver watching the outbox, each of my PRs
+-- shows what became of its issues; <M-r> reads its reports and <M-a> hands
+-- them to setup's hand_off.
 
 local pr_colour = require("nitpick.pr_colour")
 local queue = require("nitpick.queue")
@@ -19,6 +21,7 @@ local URI_PREFIX = "nitpick://queue"
 ---@field pr nitpick.queue.PR
 ---@field verdict nitpick.queue.Verdict
 ---@field list nitpick.queue.List
+---@field watch nitpick.queue.Watched? the outbox, with a resolver
 
 ---@class nitpick.QueueLayout
 ---@field lines string[]
@@ -39,6 +42,16 @@ local LISTS = {
 }
 
 
+-- What push and watch made of a PR's issues, counted on its row in the
+-- outbox's tier colours: under way as queued, fixed as to merge, a report as
+-- to fix, the resolver's own failure as to finish.
+local WATCH_MARKS = {
+  { label = "resolving", hl = "Special", states = { detected = true, resolving = true } },
+  { label = "auto-fixed", hl = "Added", states = { fixed = true } },
+  { label = "needs you", hl = "DiagnosticError", states = { reported = true } },
+  { label = "resolver failed", hl = "DiagnosticWarn", states = { failed = true } },
+}
+
 ---@type fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict)
 local function default_open(pr)
   vim.ui.open(pr.url)
@@ -49,8 +62,10 @@ local function no_details()
   return {}
 end
 
--- Setup's hooks: what <CR> does with a PR, and the lines drawn under each PR.
+-- Setup's hooks: what <CR> does with a PR, the lines drawn under each PR, and
+-- who a PR's reports are handed to.
 local open, details = default_open, no_details
+local hand_off ---@type fun(pr: nitpick.resolver.PR, reports: nitpick.resolver.Report[])?
 
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
@@ -58,7 +73,7 @@ local ns = vim.api.nvim_create_namespace("nitpick_queue")
 -- Over render-markdown's heading colour, which would draw over each PR's banner.
 local TEXT_PRIORITY = 10000
 
-local KEYS = { "<CR>", "gx", "<M-c>", "<M-x>" }
+local KEYS = { "<CR>", "gx", "<M-c>", "<M-x>", "<M-r>", "<M-a>" }
 
 --- The buffer showing `dir`'s queue, made and drawn on first ask; nil outside a repo.
 ---@param dir string
@@ -132,6 +147,12 @@ function M.attach(buf, dir)
       queue.mute(d, row.pr)
     end
   end, "Mute the PR under the cursor until requested by name again")
+  map("<M-r>", function(row)
+    M.read_reports(row)
+  end, "Read the resolver's reports on the PR under the cursor")
+  map("<M-a>", function(row)
+    M.hand_off(row)
+  end, "Hand the resolver's reports on the PR under the cursor to an agent")
   M.redraw(buf)
   if not queue.cache[queue.key(dir) or ""] then
     queue.refresh(dir)
@@ -235,16 +256,117 @@ function M.layout(entry, now, details_of)
         end
         about[#about + 1] = { it.verdict.reason, "Comment" }
         row(about)
+        local marks = M.watch_marks(it.watch)
+        if #marks > 0 then
+          row(marks)
+        end
         for _, detail in ipairs(details_of(it.pr)) do
           row(detail)
         end
         for r = first, #lines do
-          rows[r] = { pr = it.pr, verdict = it.verdict, list = spec.list }
+          rows[r] = { pr = it.pr, verdict = it.verdict, list = spec.list, watch = it.watch }
         end
       end
     end
   end
   return { lines = lines, highlights = highlights, rows = rows }
+end
+
+--- What push and watch made of a PR's issues, counted by WATCH_MARKS; none without any.
+---@param watched nitpick.queue.Watched?
+---@return nitpick.Chunk[]
+function M.watch_marks(watched)
+  local chunks = {}
+  for _, mark in ipairs(WATCH_MARKS) do
+    local n = #vim.tbl_filter(function(m)
+      return mark.states[m.status.state] ~= nil
+    end, watched and watched.marks or {})
+    if n > 0 then
+      if #chunks > 0 then
+        chunks[#chunks + 1] = { " \u{b7} ", "Comment" }
+      end
+      chunks[#chunks + 1] = { ("%d %s"):format(n, mark.label), mark.hl }
+    end
+  end
+  return chunks
+end
+
+--- The resolver's reports on a PR, the issues they are about with them.
+---@param watched nitpick.queue.Watched?
+---@return nitpick.resolver.Report[]
+function M.reports(watched)
+  local out = {}
+  for _, m in ipairs(watched and watched.marks or {}) do
+    if m.status.state == "reported" and m.issue then
+      out[#out + 1] = { issue = m.issue, report = m.status.report }
+    end
+  end
+  return out
+end
+
+--- What one issue is, in a few words.
+---@param mark nitpick.watch.Mark
+---@return string
+local function issue_label(mark)
+  local issue = mark.issue
+  if not issue then
+    return mark.id
+  elseif issue.kind == "check" then
+    return "check " .. issue.name
+  elseif issue.kind == "thread" then
+    return issue.path and ("thread on %s%s"):format(issue.path, issue.line and (":" .. issue.line) or "") or "thread"
+  elseif issue.kind == "conflict" then
+    return "merge conflicts"
+  end
+  return "restack onto " .. issue.pr.base_ref
+end
+
+--- A PR's reports and the resolver's errors as markdown: a `##` per issue.
+---@param pr nitpick.queue.PR
+---@param watched nitpick.queue.Watched?
+---@return string[]
+function M.report_lines(pr, watched)
+  local lines = { ("# #%d %s"):format(pr.number, pr.title) }
+  for _, m in ipairs(watched and watched.marks or {}) do
+    local text = m.status.state == "reported" and m.status.report
+      or m.status.state == "failed" and m.status.error
+    if text then
+      local state = m.status.state == "reported" and "needs you" or "resolver failed"
+      vim.list_extend(lines, { "", ("## %s \u{b7} %s"):format(issue_label(m), state), "" })
+      vim.list_extend(lines, vim.split(text, "\n", { plain = true }))
+    end
+  end
+  return lines
+end
+
+--- Open the reports and resolver errors on the PR on `row` in a scratch buffer, in a split.
+---@param row nitpick.QueueRow
+function M.read_reports(row)
+  local lines = M.report_lines(row.pr, row.watch)
+  if #lines == 1 then
+    vim.notify(("nitpick: no reports on #%d"):format(row.pr.number))
+    return
+  end
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].filetype = "markdown"
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].bufhidden = "wipe"
+  vim.cmd("botright split")
+  vim.api.nvim_win_set_buf(0, buf)
+end
+
+--- Hand the reports on the PR on `row` to setup's hand_off.
+---@param row nitpick.QueueRow
+function M.hand_off(row)
+  local reports = M.reports(row.watch)
+  if not hand_off then
+    vim.notify("nitpick: setup({ hand_off }) isn't set", vim.log.levels.WARN)
+  elseif #reports == 0 then
+    vim.notify(("nitpick: no reports on #%d to hand off"):format(row.pr.number))
+  else
+    hand_off(row.watch.target, reports)
+  end
 end
 
 --- A list's title: its name, then how many PRs are in each tier.
@@ -270,12 +392,14 @@ function M.ago(ms)
 end
 
 --- Set the hooks and keep every queue buffer drawn as the queue changes.
----@param opts { open: (fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict))?, details: (fun(pr: nitpick.queue.PR): nitpick.Chunk[][])? }
----   open     what <CR> does with a PR; defaults to opening it in the browser
----   details  lines drawn under each PR's title and reason, such as its diff size
+---@param opts { open: (fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict))?, details: (fun(pr: nitpick.queue.PR): nitpick.Chunk[][])?, hand_off: (fun(pr: nitpick.resolver.PR, reports: nitpick.resolver.Report[]))? }
+---   open      what <CR> does with a PR; defaults to opening it in the browser
+---   details   lines drawn under each PR's title and reason, such as its diff size
+---   hand_off  what <M-a> does with an outbox PR's reports, such as start an agent on them
 function M.setup(opts)
   open = opts.open or default_open
   details = opts.details or no_details
+  hand_off = opts.hand_off
   vim.api.nvim_create_autocmd("User", {
     group = vim.api.nvim_create_augroup("nitpick_queue_buffer", { clear = true }),
     pattern = "NitpickQueueChanged",

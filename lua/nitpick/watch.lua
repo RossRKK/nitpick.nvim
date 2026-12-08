@@ -32,6 +32,10 @@ local M = {}
 ---| { kind: "reported", report: string } not trivial: a report for the next agent
 ---| { kind: "failed", error: string } the resolver itself broke
 
+---@class nitpick.resolver.Report a resolver's report on an issue it didn't fix
+---@field issue nitpick.resolver.Issue
+---@field report string
+
 --- Called once per issue; calls `done` once, later, on the main loop.
 ---@alias nitpick.resolver.Resolver fun(issue: nitpick.resolver.Issue, done: fun(resolution: nitpick.resolver.Resolution))
 

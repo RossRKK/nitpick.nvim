@@ -204,3 +204,121 @@ describe("queue_buffer.buffer", function()
     vim.api.nvim_buf_delete(buf, { force = true })
   end)
 end)
+
+describe("queue_buffer's push and watch", function()
+  local target = { owner = "o", repo = "r", number = 12, head_oid = "H", base_ref = "feat-1", dir = "/repo" }
+  local function mark(id, status, issue)
+    return { id = id, status = status, issue = issue }
+  end
+  local lint = { kind = "check", pr = target, id = "check:lint", name = "lint" }
+  local typo = { kind = "thread", pr = target, id = "thread:T", path = "a.lua", line = 3, comments = {} }
+  local restack = { kind = "restack", pr = target, id = "restack", base_oid = "B" }
+  local WATCHED = {
+    target = target,
+    marks = {
+      mark("restack", { state = "resolving", head_oid = "H" }, restack),
+      mark("check:lint", { state = "reported", head_oid = "H", report = "Not a lint fix:\nit changes behaviour." }, lint),
+      mark("thread:T", { state = "failed", head_oid = "H", error = "agent crashed" }, typo),
+      mark("conflict", { state = "detected", head_oid = "H" }, { kind = "conflict", pr = target, id = "conflict" }),
+      mark("check:old", { state = "fixed", head_oid = "G", sha = "F" }),
+    },
+  }
+  local entry = vim.tbl_extend("force", ENTRY, {
+    outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watch = WATCHED }) },
+  })
+
+  it("counts what became of a PR's issues on a row under its reason", function()
+    local layout = queue_buffer.layout(entry, 0, size)
+    local at = vim.fn.index(layout.lines, "### #12 PR 12") + 1
+    assert.same({ "r12", "2 resolving \u{b7} 1 auto-fixed \u{b7} 1 needs you \u{b7} 1 resolver failed", "+12" }, {
+      layout.lines[at + 1],
+      layout.lines[at + 2],
+      layout.lines[at + 3],
+    })
+    assert.equals(12, layout.rows[at + 2].pr.number)
+    local hls = vim.tbl_map(function(h)
+      return h[4]
+    end, vim.tbl_filter(function(h)
+      return h[1] == at + 2
+    end, layout.highlights))
+    assert.same({ "Special", "Comment", "Added", "Comment", "DiagnosticError", "Comment", "DiagnosticWarn" }, hls)
+  end)
+
+  it("adds no row for a PR nothing was found on", function()
+    assert.same({}, queue_buffer.watch_marks(nil))
+    assert.same({}, queue_buffer.watch_marks({ target = target, marks = {} }))
+  end)
+
+  it("lays out a PR's reports and the resolver's errors, each under what it was about", function()
+    assert.same({
+      "# #12 PR 12",
+      "",
+      "## check lint \u{b7} needs you",
+      "",
+      "Not a lint fix:",
+      "it changes behaviour.",
+      "",
+      "## thread on a.lua:3 \u{b7} resolver failed",
+      "",
+      "agent crashed",
+    }, queue_buffer.report_lines(entry.outbox[1].pr, WATCHED))
+  end)
+
+  describe("keys", function()
+    local saved_key, handed
+
+    before_each(function()
+      saved_key = queue.key
+      queue.key = function(_)
+        return "/repo"
+      end
+      queue.cache["/repo"] = entry
+      handed = {}
+      queue_buffer.setup({
+        details = size,
+        hand_off = function(pr, reports)
+          handed[#handed + 1] = { pr = pr, reports = reports }
+        end,
+      })
+    end)
+
+    after_each(function()
+      queue.key = saved_key
+      queue.cache["/repo"] = nil
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.startswith(vim.api.nvim_buf_get_name(buf), "nitpick://queue") then
+          vim.api.nvim_buf_delete(buf, { force = true })
+        end
+      end
+      vim.cmd("only")
+    end)
+
+    local function press_on_pr(keys)
+      local buf = queue_buffer.buffer("/repo/wt")
+      vim.api.nvim_win_set_buf(0, buf)
+      local row = vim.fn.index(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "### #12 PR 12") + 1
+      vim.api.nvim_win_set_cursor(0, { row, 0 })
+      vim.cmd("normal " .. vim.api.nvim_replace_termcodes(keys, true, false, true))
+    end
+
+    it("reads a PR's reports in a scratch buffer", function()
+      press_on_pr("<M-r>")
+      assert.equals(2, #vim.api.nvim_list_wins())
+      assert.same(queue_buffer.report_lines(entry.outbox[1].pr, WATCHED), vim.api.nvim_buf_get_lines(0, 0, -1, false))
+      assert.equals("markdown", vim.bo.filetype)
+    end)
+
+    it("hands a PR's reports, and only those, to setup's hand_off", function()
+      press_on_pr("<M-a>")
+      assert.same({ { pr = target, reports = { { issue = lint, report = "Not a lint fix:\nit changes behaviour." } } } }, handed)
+    end)
+
+    it("hands nothing off for a PR with no reports", function()
+      queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, {
+        outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watch = { target = target, marks = {} } }) },
+      })
+      press_on_pr("<M-a>")
+      assert.same({}, handed)
+    end)
+  end)
+end)
