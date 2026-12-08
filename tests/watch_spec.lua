@@ -196,6 +196,29 @@ describe("watch", function()
       assert.truthy(st.report:find("came back on F1 after it was fixed automatically in F1", 1, true))
     end)
 
+    -- One of each kind on `p`, by kind.
+    local function each_kind(p)
+      return {
+        check = check(p, "lint"),
+        thread = thread(p, "PRRT_1"),
+        conflict = { kind = "conflict", pr = p, id = "conflict" },
+        restack = { kind = "restack", pr = p, id = "restack", base_oid = "B2" },
+      }
+    end
+    for _, kind in ipairs({ "check", "thread", "conflict", "restack" }) do
+      it("guards a " .. kind .. " like any other issue", function()
+        local h = harness()
+        local p = pr(7, "H1")
+        h.observe({ pr = p, issues = { each_kind(p)[kind] } })
+        h.calls[1].done({ kind = "fixed", sha = "F1", reply = "Done." })
+        assert.equals("fixed", h.watcher.marks(p)[1].status.state)
+        local fixed = pr(7, "F1")
+        h.observe({ pr = fixed, issues = { each_kind(fixed)[kind] } })
+        assert.equals(1, #h.calls)
+        assert.equals("reported", h.watcher.marks(fixed)[1].status.state)
+      end)
+    end
+
     it("leaves a fix alone while a fetch still shows the issue on the head it was fixed from", function()
       local h = harness()
       local p = pr(7, "H1")

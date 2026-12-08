@@ -235,6 +235,11 @@ end
 ---@field queue { state: string?, position: integer? }? in a merge queue: GitHub's says where, Mergify's (a label) doesn't
 ---@field dequeued { reason: string, by: string? }? last merge-queue event was a removal
 ---@field retargeted_from string? the base branch it had before its last change of base
+---@field restack nitpick.queue.Restack? the outbox with a resolver only: it needs rebasing onto its base
+
+---@class nitpick.queue.Restack a PR its base has moved on from under
+---@field base_oid string the base branch's tip, which the PR's head doesn't contain
+---@field old_base_oid string? the merged PR below it's last head, still in this PR's history
 
 ---@class nitpick.queue.FailedCheck a check that failed on the head commit
 ---@field name string
@@ -649,14 +654,23 @@ end
 local CHECK_FAILURES = { FAILURE = true, ERROR = true }
 
 --- What a resolver could fix on one of my PRs, `target` as the resolver is
---- given it, the PR-wide issues first: a conflict, then each check that
---- failed on the head, then each thread someone else has the last word in.
+--- given it, the PR-wide issues first: a restack, a conflict, then each check
+--- that failed on the head, then each thread someone else has the last word in.
 ---@param pr nitpick.queue.PR
 ---@param target nitpick.resolver.PR
 ---@param me string
 ---@return nitpick.resolver.Issue[]
 function M.issues(pr, target, me)
   local issues = {} ---@type nitpick.resolver.Issue[]
+  if pr.restack then
+    issues[#issues + 1] = {
+      kind = "restack",
+      pr = target,
+      id = "restack",
+      base_oid = pr.restack.base_oid,
+      old_base_oid = pr.restack.old_base_oid,
+    }
+  end
   if pr.mergeable == "CONFLICTING" then
     issues[#issues + 1] = { kind = "conflict", pr = target, id = "conflict" }
   end
@@ -1327,6 +1341,83 @@ local function open_refs(refs)
   return out
 end
 
+--- Whether a PR must be rebased, from the restacks() query's answers for it:
+--- `base` its base ref with how far its head is behind it (stacked PRs
+--- only), `merged` the merged PR whose head was its previous base and
+--- `commits` its own commits (retargeted PRs only). Nil when it needn't be.
+---@param base table? a Ref node: target { oid }, compare { behindBy }?
+---@param merged table? a PullRequestConnection: nodes { headRefOid }
+---@param commits table? a PullRequest node: commits { nodes { commit { oid } } }
+---@return nitpick.queue.Restack?
+function M.restack_of(base, merged, commits)
+  local base_oid = type(base) == "table" and type(base.target) == "table" and base.target.oid
+  if type(base_oid) ~= "string" then
+    return nil
+  end
+  local behind = type(base.compare) == "table" and (tonumber(base.compare.behindBy) or 0) > 0
+  local old = type(merged) == "table" and type(merged.nodes) == "table" and merged.nodes[1] and merged.nodes[1].headRefOid
+  local carried = false
+  local own = type(commits) == "table" and type(commits.commits) == "table" and commits.commits.nodes or {}
+  for _, c in ipairs(own) do
+    carried = carried or (type(old) == "string" and type(c.commit) == "table" and c.commit.oid == old)
+  end
+  if not (behind or carried) then
+    return nil
+  end
+  return { base_oid = base_oid, old_base_oid = carried and old or nil }
+end
+
+--- Mark which of my PRs need rebasing onto their base (pr.restack): a stacked
+--- PR whose base branch has commits its head lacks (the PR below moved on),
+--- and a PR retargeted after the PR below it merged that still carries that
+--- PR's commits. One request for all of them; a PR from a fork is left out,
+--- its head being in another repository. A failed request finds none: it
+--- mustn't cost the outbox its fetch.
+---@param repo { owner: string, name: string }
+---@param prs nitpick.queue.PR[]
+---@param default_branch string?
+local function restacks(repo, prs, default_branch)
+  local decls, fields = { "$owner: String!", "$name: String!" }, {}
+  local vars = { owner = repo.owner, name = repo.name }
+  local asked = {} ---@type integer[]
+  for i, pr in ipairs(prs) do
+    local stacked = default_branch ~= nil and pr.base ~= default_branch
+    local below = pr.retargeted_from ~= nil and pr.retargeted_from ~= default_branch
+    if not pr.cross_repo and (stacked or below) then
+      asked[#asked + 1] = i
+      vars["b" .. i] = "refs/heads/" .. pr.base
+      decls[#decls + 1] = ("$b%d: String!"):format(i)
+      local compare = ""
+      if stacked then
+        vars["h" .. i] = pr.head
+        decls[#decls + 1] = ("$h%d: String!"):format(i)
+        compare = ("compare(headRef: $h%d) { behindBy }"):format(i)
+      end
+      fields[#fields + 1] = ("s%d: ref(qualifiedName: $b%d) { target { oid } %s }"):format(i, i, compare)
+      if below then
+        vars["p" .. i] = pr.retargeted_from
+        decls[#decls + 1] = ("$p%d: String!"):format(i)
+        fields[#fields + 1] = ("m%d: pullRequests(headRefName: $p%d, states: [MERGED], last: 1) { nodes { headRefOid } }"):format(i, i)
+        fields[#fields + 1] = ("c%d: pullRequest(number: %d) { commits(first: 100) { nodes { commit { oid } } } }"):format(i, pr.number)
+      end
+    end
+  end
+  if #asked == 0 then
+    return
+  end
+  local query = ("query(%s) { repository(owner: $owner, name: $name) { %s } }"):format(
+    table.concat(decls, ", "),
+    table.concat(fields, "\n")
+  )
+  local ok, data = pcall(graphql, query, vars)
+  if not ok then
+    return
+  end
+  for _, i in ipairs(asked) do
+    prs[i].restack = M.restack_of(data.repository["s" .. i], data.repository["m" .. i], data.repository["c" .. i])
+  end
+end
+
 --- Excluded teams from the repo's git config (reviewqueue.excludeTeam).
 ---@param dir string
 ---@return table<string, true>
@@ -1471,6 +1562,12 @@ function M.fetch(dir)
     end,
     function()
       return open_refs(refs)
+    end,
+    function()
+      -- Only a resolver can restack a PR.
+      if watcher then
+        restacks(repo, my_prs, default_branch)
+      end
     end,
   })
   local owners_text, teams, open = second[1], second[2], second[3]

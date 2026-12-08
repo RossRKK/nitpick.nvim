@@ -1094,9 +1094,18 @@ describe("queue.issues", function()
     }, issues)
   end)
 
+  it("finds a PR to restack onto its base", function()
+    local restack = { base_oid = "B2", old_base_oid = "O1" }
+    assert.same(
+      { { kind = "restack", pr = target, id = "restack", base_oid = "B2", old_base_oid = "O1" } },
+      rq.issues(outbox_pr({ restack = restack }), target, "Me")
+    )
+  end)
+
   it("puts the issues that change the whole PR first", function()
     local issues = rq.issues(
       outbox_pr({
+        restack = { base_oid = "B2" },
         mergeable = "CONFLICTING",
         failing = { { name = "lint", result = "FAILURE" } },
         threads = { { id = "T", resolved = false, outdated = false, comments = said("pat") } },
@@ -1104,7 +1113,7 @@ describe("queue.issues", function()
       target,
       "Me"
     )
-    assert.same({ "conflict", "check:lint", "thread:T" }, vim.tbl_map(function(i)
+    assert.same({ "restack", "conflict", "check:lint", "thread:T" }, vim.tbl_map(function(i)
       return i.id
     end, issues))
   end)
@@ -1230,5 +1239,45 @@ describe("queue.watch_outbox", function()
     rq.watch_outbox(outbox(), CTX)
     calls[1].done({ kind = "fixed", sha = "F7" })
     assert.same({ { "/repo", true }, { "/repo", false } }, refreshed)
+  end)
+end)
+
+describe("queue.restack_of", function()
+  local base = { target = { oid = "B2" }, compare = { behindBy = 0 } }
+  local behind = { target = { oid = "B2" }, compare = { behindBy = 3 } }
+  local merged = { nodes = { { headRefOid = "O1" } } }
+  local function commits(...)
+    return {
+      commits = {
+        nodes = vim.tbl_map(function(oid)
+          return { commit = { oid = oid } }
+        end, { ... }),
+      },
+    }
+  end
+
+  it("restacks a stacked PR whose base moved on from under it", function()
+    assert.same({ base_oid = "B2" }, rq.restack_of(behind))
+  end)
+
+  it("leaves a stacked PR that has its base's tip", function()
+    assert.is_nil(rq.restack_of(base))
+  end)
+
+  it("restacks a retargeted PR still carrying the merged PR below it, saying where that ended", function()
+    local retargeted = { target = { oid = "M9" } }
+    assert.same({ base_oid = "M9", old_base_oid = "O1" }, rq.restack_of(retargeted, merged, commits("O0", "O1", "C1")))
+  end)
+
+  it("leaves a retargeted PR already rebased off the PR below", function()
+    assert.is_nil(rq.restack_of({ target = { oid = "M9" } }, merged, commits("C1")))
+  end)
+
+  it("leaves a PR retargeted from a branch with no merged PR", function()
+    assert.is_nil(rq.restack_of({ target = { oid = "M9" } }, { nodes = {} }, commits("C1")))
+  end)
+
+  it("leaves a PR whose base is gone", function()
+    assert.is_nil(rq.restack_of(nil, merged, commits("O1")))
   end)
 end)

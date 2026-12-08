@@ -25,6 +25,7 @@ local M = {}
 ---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
 ---| { kind: "thread", pr: nitpick.resolver.PR, id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
 ---| { kind: "conflict", pr: nitpick.resolver.PR, id: string }
+---| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } base_oid: the base's tip to rebase onto; old_base_oid: when the PR below merged, its last head, which this PR still carries (rebase --onto base_oid old_base_oid)
 
 ---@alias nitpick.resolver.Resolution
 ---| { kind: "fixed", sha: string, reply: string? } pushed; reply is required for a thread
