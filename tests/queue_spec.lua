@@ -707,6 +707,7 @@ describe("queue.from_node (the outbox)", function()
     local p = rq.from_node({
       number = 7,
       baseRefName = "main",
+      baseRef = { target = { oid = "B1" } },
       retargets = { nodes = { { previousRefName = "feat-1", currentRefName = "main" } } },
       mergeable = "CONFLICTING",
       mergeStateStatus = "BEHIND",
@@ -772,6 +773,7 @@ describe("queue.from_node (the outbox)", function()
       { name = "ci/legacy", url = "https://ci/legacy", result = "ERROR" },
     }, p.failing)
     assert.equals("feat-1", p.retargeted_from)
+    assert.equals("B1", p.base_oid)
   end)
 
   it("ignores a change of base that a later one undid", function()
@@ -1043,11 +1045,16 @@ describe("queue.issues", function()
     assert.same({}, rq.issues(outbox_pr({ mergeable = "MERGEABLE" }), target, "Me"))
   end)
 
-  it("finds a conflict", function()
+  it("finds a conflict, a new one each time the base moves on", function()
     assert.same(
-      { { kind = "conflict", pr = target, id = "conflict" } },
-      rq.issues(outbox_pr({ mergeable = "CONFLICTING" }), target, "Me")
+      { { kind = "conflict", pr = target, id = "conflict:B1" } },
+      rq.issues(outbox_pr({ mergeable = "CONFLICTING", base_oid = "B1" }), target, "Me")
     )
+    assert.equals("conflict:B2", rq.issues(outbox_pr({ mergeable = "CONFLICTING", base_oid = "B2" }), target, "Me")[1].id)
+  end)
+
+  it("finds no conflict with a base that's gone", function()
+    assert.same({}, rq.issues(outbox_pr({ mergeable = "CONFLICTING" }), target, "Me"))
   end)
 
   it("finds each check that failed on the head, not one cancelled, timed out or still running", function()
@@ -1097,7 +1104,7 @@ describe("queue.issues", function()
   it("finds a PR to restack onto its base", function()
     local restack = { base_oid = "B2", old_base_oid = "O1" }
     assert.same(
-      { { kind = "restack", pr = target, id = "restack", base_oid = "B2", old_base_oid = "O1" } },
+      { { kind = "restack", pr = target, id = "restack:B2", base_oid = "B2", old_base_oid = "O1" } },
       rq.issues(outbox_pr({ restack = restack }), target, "Me")
     )
   end)
@@ -1107,13 +1114,14 @@ describe("queue.issues", function()
       outbox_pr({
         restack = { base_oid = "B2" },
         mergeable = "CONFLICTING",
+        base_oid = "B2",
         failing = { { name = "lint", result = "FAILURE" } },
         threads = { { id = "T", resolved = false, outdated = false, comments = said("pat") } },
       }),
       target,
       "Me"
     )
-    assert.same({ "restack", "conflict", "check:lint", "thread:T" }, vim.tbl_map(function(i)
+    assert.same({ "restack:B2", "conflict:B2", "check:lint", "thread:T" }, vim.tbl_map(function(i)
       return i.id
     end, issues))
   end)

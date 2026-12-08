@@ -223,8 +223,8 @@ describe("watch", function()
       return {
         check = check(p, "lint"),
         thread = thread(p, "PRRT_1"),
-        conflict = { kind = "conflict", pr = p, id = "conflict" },
-        restack = { kind = "restack", pr = p, id = "restack", base_oid = "B2" },
+        conflict = { kind = "conflict", pr = p, id = "conflict:B2" },
+        restack = { kind = "restack", pr = p, id = "restack:B2", base_oid = "B2" },
       }
     end
     for _, kind in ipairs({ "check", "thread", "conflict", "restack" }) do

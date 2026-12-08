@@ -235,6 +235,7 @@ end
 ---@field queue { state: string?, position: integer? }? in a merge queue: GitHub's says where, Mergify's (a label) doesn't
 ---@field dequeued { reason: string, by: string? }? last merge-queue event was a removal
 ---@field retargeted_from string? the base branch it had before its last change of base
+---@field base_oid string? the base branch's tip; none once the branch is deleted
 ---@field restack nitpick.queue.Restack? the outbox with a resolver only: it needs rebasing onto its base
 
 ---@class nitpick.queue.Restack a PR its base has moved on from under
@@ -666,13 +667,14 @@ function M.issues(pr, target, me)
     issues[#issues + 1] = {
       kind = "restack",
       pr = target,
-      id = "restack",
+      id = "restack:" .. pr.restack.base_oid,
       base_oid = pr.restack.base_oid,
       old_base_oid = pr.restack.old_base_oid,
     }
   end
-  if pr.mergeable == "CONFLICTING" then
-    issues[#issues + 1] = { kind = "conflict", pr = target, id = "conflict" }
+  -- Against a deleted base there is nothing to resolve: GitHub retargets the PR.
+  if pr.mergeable == "CONFLICTING" and pr.base_oid then
+    issues[#issues + 1] = { kind = "conflict", pr = target, id = "conflict:" .. pr.base_oid }
   end
   for _, c in ipairs(pr.failing) do
     if CHECK_FAILURES[c.result] then
@@ -908,6 +910,7 @@ function M.from_node(node, reviewed_by_me, repo)
     threads = {},
     mergeable = str(node.mergeable),
     merge_state = str(node.mergeStateStatus),
+    base_oid = type(node.baseRef) == "table" and type(node.baseRef.target) == "table" and str(node.baseRef.target.oid) or nil,
     auto_merge = type(node.autoMergeRequest) == "table",
   }
   if type(node.mergeQueueEntry) == "table" then
@@ -1080,6 +1083,7 @@ local PR_FIELDS = [[
 -- merge gate did, so details() pages past the first 100 only in that case.
 local OUTBOX_FIELDS = [[
   mergeable mergeStateStatus
+  baseRef { target { oid } }
   autoMergeRequest { enabledAt }
   mergeQueueEntry { state position }
   labels(first: 50) { nodes { name } }
