@@ -186,10 +186,12 @@ function M.new(deps)
           st = {
             state = "reported",
             head_oid = head,
-            report = ("This came back on %s after it was fixed automatically in %s, so it wasn't handed to the resolver again."):format(
-              head,
-              st.sha
-            ),
+            report = head == st.sha
+                and ("This is still there on the fix, %s, so it wasn't handed to the resolver again."):format(st.sha)
+              or ("This came back on %s after it was fixed automatically in %s, so it wasn't handed to the resolver again."):format(
+                head,
+                st.sha
+              ),
           }
         end
         rec.issues[issue.id] = st
@@ -274,12 +276,12 @@ function settle_on_github(issue, resolution, github)
   if resolution.kind ~= "fixed" or type(resolution.sha) ~= "string" then
     return failed("the resolver answered with " .. vim.inspect(resolution))
   end
+  if resolution.sha == head then
+    return failed("the resolver called it fixed, but nothing was pushed")
+  end
   if issue.kind == "thread" then
     if type(resolution.reply) ~= "string" or resolution.reply == "" then
       return failed("the resolver fixed a thread without a reply to post on it")
-    end
-    if resolution.sha == head then
-      return failed("the resolver fixed a thread, but nothing was pushed")
     end
     local ok, err = github.reply(issue.thread_id, resolution.reply)
     if not ok then

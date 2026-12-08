@@ -184,13 +184,24 @@ describe("watch", function()
     assert.equals("F1", h.calls[2].issue.pr.head_oid)
   end)
 
-  it("moves straight on after a fix that pushed nothing", function()
-    local h = harness()
-    local p = pr(7, "H1")
-    h.observe({ pr = p, issues = { check(p, "lint"), check(p, "test") } })
-    h.calls[1].done({ kind = "fixed", sha = "H1" })
-    assert.same({ "check:lint", "check:test" }, h.handed())
-  end)
+  for _, kind in ipairs({ "check", "conflict", "restack" }) do
+    it("fails a " .. kind .. " fix that pushed nothing, and moves straight on", function()
+      local h = harness()
+      local p = pr(7, "H1")
+      local issue = ({
+        check = check(p, "lint"),
+        conflict = { kind = "conflict", pr = p, id = "conflict:B1" },
+        restack = { kind = "restack", pr = p, id = "restack:B1", base_oid = "B1" },
+      })[kind]
+      h.observe({ pr = p, issues = { issue, check(p, "test") } })
+      h.calls[1].done({ kind = "fixed", sha = "H1" })
+      assert.same(
+        { state = "failed", head_oid = "H1", error = "the resolver called it fixed, but nothing was pushed" },
+        h.watcher.marks(p)[1].status
+      )
+      assert.same({ issue.id, "check:test" }, h.handed())
+    end)
+  end
 
   it("drops a queued issue that went away before its turn", function()
     local h = harness()
@@ -203,7 +214,7 @@ describe("watch", function()
   end)
 
   describe("loop guard", function()
-    it("reports an issue that comes back after its fix, without the resolver", function()
+    it("reports an issue still there on its fix, without the resolver", function()
       local h = harness()
       local p = pr(7, "H1")
       h.observe({ pr = p, issues = { check(p, "lint") } })
@@ -215,7 +226,20 @@ describe("watch", function()
       assert.equals(1, #h.calls)
       local st = h.watcher.marks(fixed)[1].status
       assert.equals("reported", st.state)
-      assert.truthy(st.report:find("came back on F1 after it was fixed automatically in F1", 1, true))
+      assert.equals("This is still there on the fix, F1, so it wasn't handed to the resolver again.", st.report)
+    end)
+
+    it("says an issue came back when it shows on a head after the fix", function()
+      local h = harness()
+      local p = pr(7, "H1")
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      h.calls[1].done({ kind = "fixed", sha = "F1" })
+      local later = pr(7, "G2")
+      h.observe({ pr = later, issues = { check(later, "lint") } })
+      assert.equals(
+        "This came back on G2 after it was fixed automatically in F1, so it wasn't handed to the resolver again.",
+        h.watcher.marks(later)[1].status.report
+      )
     end)
 
     local function one_of_each_kind(p)
@@ -306,7 +330,7 @@ describe("watch", function()
     it("fails when nothing was pushed, posting nothing", function()
       local h, st = fix_thread({}, { kind = "fixed", sha = "H1", reply = "Fixed." })
       assert.same({}, h.github)
-      assert.equals("the resolver fixed a thread, but nothing was pushed", st.error)
+      assert.equals("the resolver called it fixed, but nothing was pushed", st.error)
     end)
 
     it("fails without a reply, posting nothing", function()
