@@ -223,13 +223,27 @@ end
 ---@field reviewed_by_me boolean? found via `reviewed-by:@me`
 --- The rest only for my own PRs (OUTBOX_FIELDS):
 ---@field checks string? statusCheckRollup state, merge gates left out: SUCCESS | FAILURE | ERROR | PENDING | EXPECTED
----@field failing string[] names of the failing checks, merge gates left out
----@field threads { resolved: boolean, outdated: boolean, last: string? }[] review threads, with who spoke last
+---@field failing nitpick.queue.FailedCheck[] the failing checks, merge gates left out
+---@field threads nitpick.queue.Thread[] review threads
 ---@field mergeable string? MERGEABLE | CONFLICTING | UNKNOWN (computed lazily by GitHub)
 ---@field merge_state string? mergeStateStatus; only BEHIND is used
 ---@field auto_merge boolean
 ---@field queue { state: string?, position: integer? }? in a merge queue: GitHub's says where, Mergify's (a label) doesn't
 ---@field dequeued { reason: string, by: string? }? last merge-queue event was a removal
+---@field retargeted_from string? the base branch it had before its last change of base
+
+---@class nitpick.queue.FailedCheck a check that failed on the head commit
+---@field name string
+---@field url string? its details page
+---@field result string conclusion (CheckRun) or state (StatusContext): FAILURE | ERROR | TIMED_OUT | CANCELLED | ACTION_REQUIRED | STARTUP_FAILURE
+
+---@class nitpick.queue.Thread a review thread on the code
+---@field id string GraphQL node id
+---@field resolved boolean
+---@field outdated boolean
+---@field path string?
+---@field line integer? none once outdated
+---@field comments { author: string, body: string }[] oldest first; the last 50
 
 ---@class nitpick.queue.Ctx
 ---@field me string
@@ -488,14 +502,11 @@ function M.classify_outbox(pr, ctx)
   -- end -- probably dealt with, but still open until somebody resolves it.
   local unanswered, loose, outdated = 0, 0, 0
   for _, t in ipairs(pr.threads) do
-    if not t.resolved then
-      if t.outdated then
-        loose, outdated = loose + 1, outdated + 1
-      elseif t.last and lower(t.last) ~= me then
-        unanswered = unanswered + 1
-      else
-        loose = loose + 1
-      end
+    if M.unanswered(t, me) then
+      unanswered = unanswered + 1
+    elseif not t.resolved then
+      loose = loose + 1
+      outdated = outdated + (t.outdated and 1 or 0)
     end
   end
 
@@ -504,7 +515,10 @@ function M.classify_outbox(pr, ctx)
   if CHECKS_FAILED[pr.checks or ""] then
     fix[#fix + 1] = "checks failing"
     if #pr.failing > 0 then
-      notes[#notes + 1] = "failing: " .. table.concat(pr.failing, ", ")
+      local names = vim.tbl_map(function(c)
+        return c.name
+      end, pr.failing)
+      notes[#notes + 1] = "failing: " .. table.concat(names, ", ")
     end
   end
   if #blockers > 0 then
@@ -587,6 +601,16 @@ function M.classify_outbox(pr, ctx)
   return verdict(2, vim.list_extend({ status }, extra))
 end
 
+--- Is `thread` a question for me: open, on code that's still there, and
+--- someone else has the last word?
+---@param thread nitpick.queue.Thread
+---@param me string lowercased
+---@return boolean
+function M.unanswered(thread, me)
+  local last = thread.comments[#thread.comments]
+  return not thread.resolved and not thread.outdated and last ~= nil and lower(last.author) ~= me
+end
+
 --- What `pr` is stacked on, as labels: the branch it targets, and the still
 --- open PRs its `Depends-On:` lines name (Mergify holds it until they merge).
 ---@param pr nitpick.queue.PR
@@ -653,7 +677,7 @@ end
 
 ---@class nitpick.queue.Checks
 ---@field state string? statusCheckRollup state, merge gates left out
----@field failing string[] names of the failing checks
+---@field failing nitpick.queue.FailedCheck[]
 ---@field pending integer checks still running or expected
 ---@field passed integer checks done without failing (success, neutral, skipped)
 
@@ -681,7 +705,7 @@ function M.checks_of(rollup)
         -- A name can repeat (one job in several workflows): list it once.
         if not seen[name] then
           seen[name] = true
-          out.failing[#out.failing + 1] = name
+          out.failing[#out.failing + 1] = { name = name, url = c.detailsUrl or c.targetUrl, result = result }
         end
       elseif result then
         out.passed = out.passed + 1
@@ -804,12 +828,25 @@ function M.from_node(node, reviewed_by_me, repo)
       by = type(ev.actor) == "table" and str(ev.actor.login) or nil,
     }
   end
+  local retarget = nodes(node.retargets)[1]
+  if retarget and str(retarget.previousRefName) and retarget.currentRefName == pr.base then
+    pr.retargeted_from = retarget.previousRefName
+  end
   for _, t in ipairs(nodes(node.reviewThreads)) do
-    local last = nodes(t.comments)[1]
+    local comments = {}
+    for _, c in ipairs(nodes(t.comments)) do
+      comments[#comments + 1] = {
+        author = type(c.author) == "table" and str(c.author.login) or "ghost",
+        body = str(c.body) or "",
+      }
+    end
     table.insert(pr.threads, {
+      id = t.id,
       resolved = t.isResolved == true,
       outdated = t.isOutdated == true,
-      last = last and type(last.author) == "table" and str(last.author.login) or nil,
+      path = str(t.path),
+      line = tonumber(t.line),
+      comments = comments,
     })
   end
   local head = nodes(node.commits)[1]
@@ -947,14 +984,19 @@ local OUTBOX_FIELDS = [[
   timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
     nodes { __typename ... on RemovedFromMergeQueueEvent { reason actor { login } } }
   }
-  reviewThreads(first: 100) { nodes { isResolved isOutdated comments(last: 1) { nodes { author { login } } } } }
+  retargets: timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT]) {
+    nodes { ... on BaseRefChangedEvent { previousRefName currentRefName } }
+  }
+  reviewThreads(first: 100) {
+    nodes { id isResolved isOutdated path line comments(last: 50) { nodes { author { login } body } } }
+  }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { %s } } } } }
 ]]
 local CONTEXTS = [[
   pageInfo { hasNextPage endCursor }
   nodes {
-    ... on CheckRun { name status conclusion checkSuite { app { slug } } }
-    ... on StatusContext { context state }
+    ... on CheckRun { name status conclusion detailsUrl checkSuite { app { slug } } }
+    ... on StatusContext { context state targetUrl }
   }
 ]]
 OUTBOX_FIELDS = OUTBOX_FIELDS:format(CONTEXTS)

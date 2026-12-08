@@ -615,13 +615,13 @@ describe("queue.classify_outbox", function()
       pr({
         reviews = { approved[1], { author = "fran", state = "CHANGES_REQUESTED" } },
         checks = "FAILURE",
-        failing = { "lint", "test" },
+        failing = { { name = "lint", result = "FAILURE" }, { name = "test", result = "FAILURE" } },
         mergeable = "CONFLICTING",
         threads = {
-          { resolved = false, outdated = false, last = "pat" },
-          { resolved = false, outdated = false, last = "fran" },
-          { resolved = false, outdated = false, last = "me" }, -- answered, still open
-          { resolved = true, outdated = false, last = "pat" },
+          { id = "T", resolved = false, outdated = false, comments = { { author = "pat", body = "" } } },
+          { id = "T", resolved = false, outdated = false, comments = { { author = "fran", body = "" } } },
+          { id = "T", resolved = false, outdated = false, comments = { { author = "me", body = "" } } }, -- answered, still open
+          { id = "T", resolved = true, outdated = false, comments = { { author = "pat", body = "" } } },
         },
       }),
       ctx()
@@ -639,13 +639,13 @@ describe("queue.classify_outbox", function()
     assert.is_false(rq.classify_outbox(pr({ checks = "ERROR" }), ctx()).review)
     assert.is_true(
       rq.classify_outbox(
-        pr({ threads = { { resolved = false, outdated = false, last = "pat" } } }),
+        pr({ threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "pat", body = "" } } } } }),
         ctx()
       ).review
     )
     assert.is_true(
       rq.classify_outbox(
-        pr({ threads = { { resolved = false, outdated = false, last = "me" } } }),
+        pr({ threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "me", body = "" } } } } }),
         ctx()
       ).review
     )
@@ -656,9 +656,9 @@ describe("queue.classify_outbox", function()
       verdict({
         reviews = approved,
         threads = {
-          { resolved = false, outdated = false, last = "Me" },
-          { resolved = false, outdated = true, last = "pat" }, -- the code moved on under it
-          { resolved = true, outdated = true, last = "pat" },
+          { id = "T", resolved = false, outdated = false, comments = { { author = "Me", body = "" } } },
+          { id = "T", resolved = false, outdated = true, comments = { { author = "pat", body = "" } } }, -- the code moved on under it
+          { id = "T", resolved = true, outdated = true, comments = { { author = "pat", body = "" } } },
         },
       }),
     })
@@ -676,7 +676,7 @@ describe("queue.classify_outbox", function()
     assert.same({ 4, "#1 in the merge queue, queued" }, {
       verdict({
         queue = { state = "QUEUED", position = 1 },
-        threads = { { resolved = false, outdated = false, last = "me" } },
+        threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "me", body = "" } } } },
       }),
     })
   end)
@@ -703,9 +703,11 @@ describe("queue.classify_outbox", function()
 end)
 
 describe("queue.from_node (the outbox)", function()
-  it("reads checks, threads and the merge queue", function()
+  it("reads checks, threads, the merge queue and a change of base", function()
     local p = rq.from_node({
       number = 7,
+      baseRefName = "main",
+      retargets = { nodes = { { previousRefName = "feat-1", currentRefName = "main" } } },
       mergeable = "CONFLICTING",
       mergeStateStatus = "BEHIND",
       autoMergeRequest = { enabledAt = "x" },
@@ -717,8 +719,14 @@ describe("queue.from_node (the outbox)", function()
       },
       reviewThreads = {
         nodes = {
-          { isResolved = false, comments = { nodes = { { author = { login = "pat" } } } } },
-          { isResolved = true, isOutdated = true, comments = { nodes = {} } },
+          {
+            id = "T1",
+            isResolved = false,
+            path = "a.lua",
+            line = 3,
+            comments = { nodes = { { author = { login = "pat" }, body = "why?" }, { body = "gone" } } },
+          },
+          { id = "T2", isResolved = true, isOutdated = true, comments = { nodes = {} } },
         },
       },
       commits = {
@@ -730,8 +738,8 @@ describe("queue.from_node (the outbox)", function()
                 contexts = {
                   nodes = {
                     { name = "lint", conclusion = "SUCCESS" },
-                    { name = "test", conclusion = "TIMED_OUT" },
-                    { context = "ci/legacy", state = "ERROR" },
+                    { name = "test", conclusion = "TIMED_OUT", detailsUrl = "https://ci/test" },
+                    { context = "ci/legacy", state = "ERROR", targetUrl = "https://ci/legacy" },
                     { name = "test", conclusion = "FAILURE" }, -- same job, another workflow
                     {}, -- a context type the fragment doesn't cover
                   },
@@ -748,11 +756,31 @@ describe("queue.from_node (the outbox)", function()
     assert.same({ state = "QUEUED", position = 2 }, p.queue)
     assert.same({ reason = "x", by = "bot" }, p.dequeued)
     assert.same({
-      { resolved = false, outdated = false, last = "pat" },
-      { resolved = true, outdated = true },
+      {
+        id = "T1",
+        resolved = false,
+        outdated = false,
+        path = "a.lua",
+        line = 3,
+        comments = { { author = "pat", body = "why?" }, { author = "ghost", body = "gone" } },
+      },
+      { id = "T2", resolved = true, outdated = true, comments = {} },
     }, p.threads)
     assert.equals("FAILURE", p.checks)
-    assert.same({ "test", "ci/legacy" }, p.failing)
+    assert.same({
+      { name = "test", url = "https://ci/test", result = "TIMED_OUT" },
+      { name = "ci/legacy", url = "https://ci/legacy", result = "ERROR" },
+    }, p.failing)
+    assert.equals("feat-1", p.retargeted_from)
+  end)
+
+  it("ignores a change of base that a later one undid", function()
+    local p = rq.from_node({
+      number = 7,
+      baseRefName = "feat-1",
+      retargets = { nodes = { { previousRefName = "feat-1", currentRefName = "main" } } },
+    }, false)
+    assert.is_nil(p.retargeted_from)
   end)
 
   -- Mergify's queue leaves mergeQueueEntry null; its "queued" label marks it.
@@ -837,7 +865,10 @@ describe("queue.from_node (the outbox)", function()
         { number = 1, commits = { nodes = { { commit = { statusCheckRollup = rollup } } } } },
         false
       )
-      assert.same({ case[3], case[4] }, { p.checks, p.failing })
+      local names = vim.tbl_map(function(c)
+        return c.name
+      end, p.failing)
+      assert.same({ case[3], case[4] }, { p.checks, names })
     end)
   end
 end)
