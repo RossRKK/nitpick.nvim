@@ -260,8 +260,6 @@ describe("queue_buffer's push and watch", function()
 
   it("lays out a PR's reports and the resolver's errors, each under what it was about", function()
     assert.same({
-      "# #12 PR 12",
-      "",
       "## check lint \u{b7} reported",
       "",
       "Not a lint fix:",
@@ -274,13 +272,14 @@ describe("queue_buffer's push and watch", function()
       "## check bot \u{b7} no action",
       "",
       "The review bot is down.",
-    }, queue_buffer.report_lines(entry.outbox[1].pr, WATCHED))
+    }, queue_buffer.report_lines(WATCHED))
   end)
 
   describe("keys", function()
-    local saved_key, handed
+    local saved_key, saved_size, handed
 
     before_each(function()
+      saved_size = { vim.o.columns, vim.o.lines }
       saved_key = queue.key
       queue.key = function(_)
         return "/repo"
@@ -296,6 +295,7 @@ describe("queue_buffer's push and watch", function()
     end)
 
     after_each(function()
+      vim.o.columns, vim.o.lines = saved_size[1], saved_size[2]
       queue.key = saved_key
       queue.cache["/repo"] = nil
       for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -332,8 +332,39 @@ describe("queue_buffer's push and watch", function()
       assert.equals("editor", config.relative)
       assert.equals(" #12 PR 12 ", config.title[1][1])
       assert.is_true(vim.wo[float].wrap)
-      assert.same(queue_buffer.report_lines(entry.outbox[1].pr, WATCHED), vim.api.nvim_buf_get_lines(0, 0, -1, false))
+      assert.same(queue_buffer.report_lines(WATCHED), vim.api.nvim_buf_get_lines(0, 0, -1, false))
       assert.equals("markdown", vim.bo.filetype)
+    end)
+
+    --- The float `<M-r>` opens on PR 12 with one report of `report`, in a 100x40 editor.
+    local function float_with(report)
+      vim.o.columns, vim.o.lines = 100, 40
+      queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, {
+        outbox = {
+          vim.tbl_extend("force", item(12, 1, "me"), {
+            watched = {
+              target = target,
+              marks = { watch_mark("check:lint", { state = "reported", head_oid = "H", report = report }, lint) },
+            },
+          }),
+        },
+      })
+      vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
+      press_on_pr("<M-r>")
+      return vim.api.nvim_get_current_win()
+    end
+
+    it("sizes the float to show every row of wrapped reports", function()
+      local float = float_with(("word "):rep(60) .. "\n" .. ("more "):rep(60))
+      assert.equals(80, vim.api.nvim_win_get_width(float), "80% of the editor's columns")
+      local rows = vim.api.nvim_win_text_height(float, {}).all
+      assert.is_true(rows > #vim.api.nvim_buf_get_lines(0, 0, -1, false), "the report wraps")
+      assert.equals(rows, vim.api.nvim_win_get_height(float))
+    end)
+
+    it("caps the float at 80% of the editor's lines, the rest scrolled to", function()
+      local float = float_with(("line\n"):rep(100))
+      assert.equals(32, vim.api.nvim_win_get_height(float))
     end)
 
     it("closes the float on q", function()

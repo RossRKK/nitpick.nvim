@@ -74,7 +74,7 @@ end
 -- Setup's hooks (see M.setup).
 local open, details = default_open, no_details
 local hand_off ---@type fun(pr: nitpick.resolver.PR, reports: nitpick.resolver.Report[])?
-local float_size -- defined below its caller
+local float_width -- defined below its caller
 
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
@@ -330,17 +330,19 @@ local function issue_label(mark)
 end
 
 --- A PR's reports and the resolver's errors as markdown: a `##` per issue.
----@param pr nitpick.queue.PR
 ---@param watched nitpick.queue.Watched?
 ---@return string[]
-function M.report_lines(pr, watched)
-  local lines = { ("# #%d %s"):format(pr.number, pr.title) }
+function M.report_lines(watched)
+  local lines = {}
   for _, m in ipairs(watched and watched.marks or {}) do
     local count = vim.iter(ISSUE_COUNTS):find(function(c)
       return c.state == m.status.state
     end)
     if count.text then
-      vim.list_extend(lines, { "", ("## %s \u{b7} %s"):format(issue_label(m), count.label), "" })
+      if #lines > 0 then
+        lines[#lines + 1] = ""
+      end
+      vim.list_extend(lines, { ("## %s \u{b7} %s"):format(issue_label(m), count.label), "" })
       vim.list_extend(lines, vim.split(m.status[count.text], "\n", { plain = true }))
     end
   end
@@ -350,8 +352,8 @@ end
 --- Open the reports, resolver errors and no-action reasons on the PR on `row` in a float over the editor.
 ---@param row nitpick.QueueRow
 function M.read_reports(row)
-  local lines = M.report_lines(row.pr, row.watched)
-  if #lines == 1 then
+  local lines = M.report_lines(row.watched)
+  if #lines == 0 then
     vim.notify(("nitpick: no reports on #%d"):format(row.pr.number))
     return
   end
@@ -360,12 +362,12 @@ function M.read_reports(row)
   vim.bo[buf].filetype = "markdown"
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = "wipe"
-  local width, height = float_size(lines)
+  local width = float_width(lines)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     width = width,
-    height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
+    height = 1,
+    row = 0,
     col = math.floor((vim.o.columns - width) / 2),
     border = "rounded",
     title = (" #%d %s "):format(row.pr.number, row.pr.title),
@@ -375,6 +377,14 @@ function M.read_reports(row)
   })
   vim.wo[win].wrap = true
   vim.wo[win].linebreak = true
+  -- Only the window knows how its wrapping and its markdown take the text; past 80% it scrolls.
+  local height = math.max(1, math.min(vim.api.nvim_win_text_height(win, {}).all, math.floor(vim.o.lines * 0.8)))
+  vim.api.nvim_win_set_config(win, {
+    relative = "editor",
+    height = height,
+    row = math.floor((vim.o.lines - height) / 2) - 1,
+    col = math.floor((vim.o.columns - width) / 2),
+  })
   local function close()
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
@@ -389,20 +399,15 @@ function M.read_reports(row)
   end, { buffer = buf, desc = "Hand these reports to an agent" })
 end
 
---- The reports float's size: its content's, wrapped, within the editor less a margin.
+--- The reports float's width: its widest line's, from 60 columns up to 80% of the editor.
 ---@param lines string[]
----@return integer width, integer height
-function float_size(lines)
+---@return integer
+function float_width(lines)
   local widest = 0
   for _, line in ipairs(lines) do
     widest = math.max(widest, vim.fn.strdisplaywidth(line))
   end
-  local width = math.max(40, math.min(widest, vim.o.columns - 8, 100))
-  local height = 0
-  for _, line in ipairs(lines) do
-    height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
-  end
-  return width, math.max(1, math.min(height, vim.o.lines - 6))
+  return math.min(math.max(60, widest), math.floor(vim.o.columns * 0.8))
 end
 
 ---@param row nitpick.QueueRow
