@@ -165,8 +165,8 @@ forgets one. An issue gets one automatic attempt per PR: if it comes back
 after a fix, on a later head, it is reported with a note rather than handed
 over again, and a reported issue stays so until it goes away.
 
-In the queue buffer each outbox PR counts its issues as resolving, auto-fixed,
-needs you (a report) and resolver failed, and one with a report is to fix.
+In the queue buffer each outbox PR counts its issues as queued, resolving,
+auto-fixed, reported and resolver failed, and one with a report is to fix.
 `<M-r>` reads a PR's reports in a scratch buffer, and `<M-a>` hands them to
 `require("nitpick.queue_buffer").setup({ hand_off = function(pr, reports) end })`,
 each report `{ issue, report }`, to start an agent on them.

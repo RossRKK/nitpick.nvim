@@ -42,14 +42,14 @@ local LISTS = {
 }
 
 
--- What push and watch made of a PR's issues, counted on its row in the
--- outbox's tier colours: under way as queued, fixed as to merge, a report as
--- to fix, the resolver's own failure as to finish.
+-- Each state in the colour of the outbox tier it puts the PR in.
+local TIER = queue.OUTBOX_TIER
 local WATCH_MARKS = {
-  { label = "resolving", hl = "Special", states = { detected = true, resolving = true } },
-  { label = "auto-fixed", hl = "Added", states = { fixed = true } },
-  { label = "needs you", hl = "DiagnosticError", states = { reported = true } },
-  { label = "resolver failed", hl = "DiagnosticWarn", states = { failed = true } },
+  { label = "queued", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "detected" },
+  { label = "resolving", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "resolving" },
+  { label = "auto-fixed", hl = queue.OUTBOX_TIERS[TIER.TO_MERGE].hl, state = "fixed" },
+  { label = "reported", hl = queue.OUTBOX_TIERS[TIER.TO_FIX].hl, state = "reported" },
+  { label = "resolver failed", hl = queue.OUTBOX_TIERS[TIER.TO_FINISH].hl, state = "failed" },
 }
 
 ---@type fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict)
@@ -279,7 +279,7 @@ function M.watch_marks(watched)
   local chunks = {}
   for _, mark in ipairs(WATCH_MARKS) do
     local n = #vim.tbl_filter(function(m)
-      return mark.states[m.status.state] ~= nil
+      return m.status.state == mark.state
     end, watched and watched.marks or {})
     if n > 0 then
       if #chunks > 0 then
@@ -331,7 +331,7 @@ function M.report_lines(pr, watched)
     local text = m.status.state == "reported" and m.status.report
       or m.status.state == "failed" and m.status.error
     if text then
-      local state = m.status.state == "reported" and "needs you" or "resolver failed"
+      local state = m.status.state == "reported" and "reported" or "resolver failed"
       vim.list_extend(lines, { "", ("## %s \u{b7} %s"):format(issue_label(m), state), "" })
       vim.list_extend(lines, vim.split(text, "\n", { plain = true }))
     end

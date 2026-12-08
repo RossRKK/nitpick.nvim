@@ -230,7 +230,7 @@ describe("queue_buffer's push and watch", function()
   it("counts what became of a PR's issues on a row under its reason", function()
     local layout = queue_buffer.layout(entry, 0, size)
     local at = vim.fn.index(layout.lines, "### #12 PR 12") + 1
-    assert.same({ "r12", "2 resolving \u{b7} 1 auto-fixed \u{b7} 1 needs you \u{b7} 1 resolver failed", "+12" }, {
+    assert.same({ "r12", "1 queued \u{b7} 1 resolving \u{b7} 1 auto-fixed \u{b7} 1 reported \u{b7} 1 resolver failed", "+12" }, {
       layout.lines[at + 1],
       layout.lines[at + 2],
       layout.lines[at + 3],
@@ -241,7 +241,7 @@ describe("queue_buffer's push and watch", function()
     end, vim.tbl_filter(function(h)
       return h[1] == at + 2
     end, layout.highlights))
-    assert.same({ "Special", "Comment", "Added", "Comment", "DiagnosticError", "Comment", "DiagnosticWarn" }, hls)
+    assert.same({ "Special", "Comment", "Special", "Comment", "Added", "Comment", "DiagnosticError", "Comment", "DiagnosticWarn" }, hls)
   end)
 
   it("adds no row for a PR nothing was found on", function()
@@ -253,7 +253,7 @@ describe("queue_buffer's push and watch", function()
     assert.same({
       "# #12 PR 12",
       "",
-      "## check lint \u{b7} needs you",
+      "## check lint \u{b7} reported",
       "",
       "Not a lint fix:",
       "it changes behaviour.",
