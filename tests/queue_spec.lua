@@ -583,7 +583,7 @@ describe("queue.classify_outbox", function()
       "approved, stacked on #41, #50",
     },
     {
-      "a dependency on the branch below is said once",
+      "a dependency on the branch below is comments_by once",
       { { owner = "acme", name = "APP", number = 41 } },
       { "acme/app#41" },
       "feat-1",
@@ -1053,7 +1053,7 @@ describe("queue.issues", function()
     return vim.tbl_extend("force", { number = 7, failing = {}, threads = {} }, over)
   end
 
-  local function said(...)
+  local function comments_by(...)
     return vim.tbl_map(function(author)
       return { author = author, body = "from " .. author }
     end, { ... })
@@ -1098,10 +1098,10 @@ describe("queue.issues", function()
     local issues = rq.issues(
       outbox_pr({
         threads = {
-          { id = "PRRT_1", resolved = false, outdated = false, path = "a.lua", line = 3, comments = said("me", "pat") },
-          { id = "PRRT_2", resolved = false, outdated = false, comments = said("pat", "ME") },
-          { id = "PRRT_3", resolved = true, outdated = false, comments = said("pat") },
-          { id = "PRRT_4", resolved = false, outdated = true, comments = said("pat") },
+          { id = "PRRT_1", resolved = false, outdated = false, path = "a.lua", line = 3, comments = comments_by("me", "pat") },
+          { id = "PRRT_2", resolved = false, outdated = false, comments = comments_by("pat", "ME") },
+          { id = "PRRT_3", resolved = true, outdated = false, comments = comments_by("pat") },
+          { id = "PRRT_4", resolved = false, outdated = true, comments = comments_by("pat") },
         },
       }),
       target,
@@ -1115,7 +1115,7 @@ describe("queue.issues", function()
         thread_id = "PRRT_1",
         path = "a.lua",
         line = 3,
-        comments = said("me", "pat"),
+        comments = comments_by("me", "pat"),
       },
     }, issues)
   end)
@@ -1144,7 +1144,7 @@ describe("queue.issues", function()
         mergeable = "CONFLICTING",
         base_oid = "B2",
         failing = { { name = "lint", result = "FAILURE" } },
-        threads = { { id = "T", resolved = false, outdated = false, comments = said("pat") } },
+        threads = { { id = "T", resolved = false, outdated = false, comments = comments_by("pat") } },
       }),
       target,
       "Me"
@@ -1225,8 +1225,8 @@ describe("queue.watch_outbox", function()
     rq.setup({})
     local items = outbox()
     rq.watch_outbox(items, CTX)
-    assert.is_nil(items[1].watch)
-    assert.is_nil(items[2].watch)
+    assert.is_nil(items[1].watched)
+    assert.is_nil(items[2].watched)
     assert.equals(0, vim.fn.filereadable(path))
   end)
 
@@ -1237,10 +1237,10 @@ describe("queue.watch_outbox", function()
     assert.same({ { "check:lint", 7 }, { "thread:T", 8 } }, vim.tbl_map(function(c)
       return { c.id, c.number }
     end, calls))
-    assert.same(rq.resolver_pr(items[1].pr, CTX), items[1].watch.target)
+    assert.same(rq.resolver_pr(items[1].pr, CTX), items[1].watched.target)
     assert.same({ "resolving" }, vim.tbl_map(function(m)
       return m.status.state
-    end, items[1].watch.marks))
+    end, items[1].watched.marks))
   end)
 
   it("puts a PR with a report back to fix, and refetches when a resolution lands", function()
@@ -1255,7 +1255,7 @@ describe("queue.watch_outbox", function()
     local items = outbox()
     rq.watch_outbox(items, CTX)
     assert.same({ 1, "a resolver report needs you, r8" }, { items[2].verdict.tier, items[2].verdict.reason })
-    assert.same({ 1, "r7" }, { items[1].verdict.tier, items[1].verdict.reason }, "already to fix: said once")
+    assert.same({ 1, "r7" }, { items[1].verdict.tier, items[1].verdict.reason }, "already to fix: comments_by once")
   end)
 
   it("keeps one watcher across setups, the next issue going to the latest resolver", function()
@@ -1273,7 +1273,7 @@ describe("queue.watch_outbox", function()
     items[2].pr.threads = {}
     items[1].pr.failing[2] = { name = "test", result = "FAILURE" }
     rq.watch_outbox(items, CTX)
-    assert.equals("resolving", items[1].watch.marks[1].status.state, "the first resolver's run isn't taken for an exit")
+    assert.equals("resolving", items[1].watched.marks[1].status.state, "the first resolver's run isn't taken for an exit")
     assert.same({}, later, "one run per PR still holds")
     calls[1].done({ kind = "reported", report = "r" })
     assert.same({ "check:test" }, later)

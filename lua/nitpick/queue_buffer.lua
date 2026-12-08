@@ -21,7 +21,7 @@ local URI_PREFIX = "nitpick://queue"
 ---@field pr nitpick.queue.PR
 ---@field verdict nitpick.queue.Verdict
 ---@field list nitpick.queue.List
----@field watch nitpick.queue.Watched? the outbox, with a resolver
+---@field watched nitpick.queue.Watched? the outbox, with a resolver
 
 ---@class nitpick.QueueLayout
 ---@field lines string[]
@@ -44,7 +44,7 @@ local LISTS = {
 
 -- Each state in the colour of the outbox tier it puts the PR in.
 local TIER = queue.OUTBOX_TIER
-local WATCH_MARKS = {
+local ISSUE_COUNTS = {
   { label = "queued", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "detected" },
   { label = "resolving", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "resolving" },
   { label = "auto-fixed", hl = queue.OUTBOX_TIERS[TIER.TO_MERGE].hl, state = "fixed" },
@@ -151,7 +151,7 @@ function M.attach(buf, dir)
     M.read_reports(row)
   end, "Read the resolver's reports on the PR under the cursor")
   map("<M-a>", function(row)
-    M.hand_off(row)
+    M.hand_off_row(row)
   end, "Hand the resolver's reports on the PR under the cursor to an agent")
   M.redraw(buf)
   if not queue.cache[queue.key(dir) or ""] then
@@ -256,7 +256,7 @@ function M.layout(entry, now, details_of)
         end
         about[#about + 1] = { it.verdict.reason, "Comment" }
         row(about)
-        local marks = M.watch_marks(it.watch)
+        local marks = M.issue_counts(it.watched)
         if #marks > 0 then
           row(marks)
         end
@@ -264,7 +264,7 @@ function M.layout(entry, now, details_of)
           row(detail)
         end
         for r = first, #lines do
-          rows[r] = { pr = it.pr, verdict = it.verdict, list = spec.list, watch = it.watch }
+          rows[r] = { pr = it.pr, verdict = it.verdict, list = spec.list, watched = it.watched }
         end
       end
     end
@@ -272,12 +272,12 @@ function M.layout(entry, now, details_of)
   return { lines = lines, highlights = highlights, rows = rows }
 end
 
---- What push and watch made of a PR's issues, counted by WATCH_MARKS; none without any.
+--- What push and watch made of a PR's issues, counted by ISSUE_COUNTS; none without any.
 ---@param watched nitpick.queue.Watched?
 ---@return nitpick.Chunk[]
-function M.watch_marks(watched)
+function M.issue_counts(watched)
   local chunks = {}
-  for _, mark in ipairs(WATCH_MARKS) do
+  for _, mark in ipairs(ISSUE_COUNTS) do
     local n = #vim.tbl_filter(function(m)
       return m.status.state == mark.state
     end, watched and watched.marks or {})
@@ -342,7 +342,7 @@ end
 --- Open the reports and resolver errors on the PR on `row` in a scratch buffer, in a split.
 ---@param row nitpick.QueueRow
 function M.read_reports(row)
-  local lines = M.report_lines(row.pr, row.watch)
+  local lines = M.report_lines(row.pr, row.watched)
   if #lines == 1 then
     vim.notify(("nitpick: no reports on #%d"):format(row.pr.number))
     return
@@ -358,14 +358,14 @@ end
 
 --- Hand the reports on the PR on `row` to setup's hand_off.
 ---@param row nitpick.QueueRow
-function M.hand_off(row)
-  local reports = M.reports(row.watch)
+function M.hand_off_row(row)
+  local reports = M.reports(row.watched)
   if #reports == 0 then
     vim.notify(("nitpick: no reports on #%d to hand off"):format(row.pr.number))
   elseif not hand_off then
     vim.notify("nitpick: setup({ hand_off }) isn't set", vim.log.levels.WARN)
   else
-    hand_off(row.watch.target, reports)
+    hand_off(row.watched.target, reports)
   end
 end
 

@@ -736,15 +736,15 @@ function M.watch_outbox(outbox, ctx)
   if not watcher then
     return
   end
-  local observed = {}
+  local outbox_issues = {}
   for i, it in ipairs(outbox) do
     local target = M.resolver_pr(it.pr, ctx)
-    observed[i] = { pr = target, issues = M.issues(it.pr, target, ctx.me) }
+    outbox_issues[i] = { pr = target, issues = M.issues(it.pr, target, ctx.me) }
   end
-  watcher.observe(ctx.repo, observed)
+  watcher.observe(ctx.repo, outbox_issues)
   for i, it in ipairs(outbox) do
-    local marks = watcher.marks(observed[i].pr)
-    it.watch = { target = observed[i].pr, marks = marks }
+    local marks = watcher.marks(outbox_issues[i].pr)
+    it.watched = { target = outbox_issues[i].pr, marks = marks }
     local reported = vim.iter(marks):any(function(m)
       return m.status.state == "reported"
     end)
@@ -1371,28 +1371,28 @@ end
 --- `commits` its own commits (retargeted PRs only). Nil when it needn't be.
 ---@param base table? a Ref node: target { oid }, compare { behindBy }?
 ---@param merged table? a PullRequestConnection: nodes { commits { nodes { commit { oid } } } }
----@param commits table? a PullRequest node: commits { nodes { commit { oid } } }, oldest first
+---@param pr_node table? a PullRequest node: commits { nodes { commit { oid } } }, oldest first
 ---@return nitpick.queue.Restack?
-function M.restack_of(base, merged, commits)
+function M.restack_of(base, merged, pr_node)
   local base_oid = type(base) == "table" and type(base.target) == "table" and base.target.oid
   if type(base_oid) ~= "string" then
     return nil
   end
   local behind = type(base.compare) == "table" and (tonumber(base.compare.behindBy) or 0) > 0
-  local function oids(pr_node)
-    local nodes = type(pr_node) == "table" and type(pr_node.commits) == "table" and pr_node.commits.nodes or {}
+  local function oids(node)
+    local nodes = type(node) == "table" and type(node.commits) == "table" and node.commits.nodes or {}
     return vim.tbl_map(function(c)
       return type(c.commit) == "table" and c.commit.oid or false
     end, nodes)
   end
-  local below = {}
+  local merged_oids = {}
   for _, oid in ipairs(oids(type(merged) == "table" and type(merged.nodes) == "table" and merged.nodes[1] or nil)) do
-    below[oid] = true
+    merged_oids[oid] = true
   end
   -- This PR may have branched off the PR below before its last commits.
   local shared ---@type string?
-  for _, oid in ipairs(oids(commits)) do
-    shared = below[oid] and oid or shared
+  for _, oid in ipairs(oids(pr_node)) do
+    shared = merged_oids[oid] and oid or shared
   end
   if not (behind or shared) then
     return nil
@@ -1416,24 +1416,24 @@ local function restacks(repo, prs, heads, default_branch)
   local asked = {} ---@type integer[]
   for i, pr in ipairs(prs) do
     local stacked = M.stacked(pr, heads)
-    local below = pr.retargeted_from ~= nil and pr.retargeted_from ~= default_branch
-    if not pr.cross_repo and (stacked or below) then
+    local retargeted = pr.retargeted_from ~= nil and pr.retargeted_from ~= default_branch
+    if not pr.cross_repo and (stacked or retargeted) then
       asked[#asked + 1] = i
-      vars["b" .. i] = "refs/heads/" .. pr.base
-      decls[#decls + 1] = ("$b%d: String!"):format(i)
+      vars["base_ref" .. i] = "refs/heads/" .. pr.base
+      decls[#decls + 1] = ("$base_ref%d: String!"):format(i)
       local compare = ""
       if stacked then
-        vars["h" .. i] = pr.head
-        decls[#decls + 1] = ("$h%d: String!"):format(i)
-        compare = ("compare(headRef: $h%d) { behindBy }"):format(i)
+        vars["head_ref" .. i] = pr.head
+        decls[#decls + 1] = ("$head_ref%d: String!"):format(i)
+        compare = ("compare(headRef: $head_ref%d) { behindBy }"):format(i)
       end
-      fields[#fields + 1] = ("s%d: ref(qualifiedName: $b%d) { target { oid } %s }"):format(i, i, compare)
-      if below then
-        vars["p" .. i] = pr.retargeted_from
-        decls[#decls + 1] = ("$p%d: String!"):format(i)
+      fields[#fields + 1] = ("base%d: ref(qualifiedName: $base_ref%d) { target { oid } %s }"):format(i, i, compare)
+      if retargeted then
+        vars["previous_base" .. i] = pr.retargeted_from
+        decls[#decls + 1] = ("$previous_base%d: String!"):format(i)
         -- 100 commits each way covers any stack worth restacking automatically.
-        fields[#fields + 1] = ("m%d: pullRequests(headRefName: $p%d, states: [MERGED], last: 1) { nodes { commits(last: 100) { nodes { commit { oid } } } } }"):format(i, i)
-        fields[#fields + 1] = ("c%d: pullRequest(number: %d) { commits(first: 100) { nodes { commit { oid } } } }"):format(i, pr.number)
+        fields[#fields + 1] = ("merged%d: pullRequests(headRefName: $previous_base%d, states: [MERGED], last: 1) { nodes { commits(last: 100) { nodes { commit { oid } } } } }"):format(i, i)
+        fields[#fields + 1] = ("pr%d: pullRequest(number: %d) { commits(first: 100) { nodes { commit { oid } } } }"):format(i, pr.number)
       end
     end
   end
@@ -1449,7 +1449,7 @@ local function restacks(repo, prs, heads, default_branch)
     return
   end
   for _, i in ipairs(asked) do
-    prs[i].restack = M.restack_of(data.repository["s" .. i], data.repository["m" .. i], data.repository["c" .. i])
+    prs[i].restack = M.restack_of(data.repository["base" .. i], data.repository["merged" .. i], data.repository["pr" .. i])
   end
 end
 
@@ -1477,7 +1477,7 @@ local function repo_of(dir)
   return { owner = info.owner.login, name = info.name }
 end
 
----@alias nitpick.queue.Item { pr: nitpick.queue.PR, verdict: nitpick.queue.Verdict, watch: nitpick.queue.Watched? }
+---@alias nitpick.queue.Item { pr: nitpick.queue.PR, verdict: nitpick.queue.Verdict, watched: nitpick.queue.Watched? }
 
 ---@class nitpick.queue.Watched what push and watch made of an outbox PR (watch_outbox())
 ---@field target nitpick.resolver.PR the PR as its resolver is given it

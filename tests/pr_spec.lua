@@ -150,12 +150,12 @@ describe("pr.resolve_thread", function()
     async.sh = sh
   end)
 
-  --- What pr.resolve_thread returns when gh exits with `reply`, and the command it ran.
-  local function resolve(reply)
+  --- What pr.resolve_thread returns when gh exits with `gh_result`, and the command it ran.
+  local function resolve(gh_result)
     local cmd, ok, err
     async.sh = function(c)
       cmd = c
-      return reply
+      return gh_result
     end
     coroutine.wrap(function()
       ok, err = pr.resolve_thread("PRRT_1")

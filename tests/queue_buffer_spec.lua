@@ -207,24 +207,24 @@ end)
 
 describe("queue_buffer's push and watch", function()
   local target = { owner = "o", repo = "r", number = 12, head_oid = "H", base_ref = "feat-1", dir = "/repo" }
-  local function mark(id, status, issue)
+  local function watch_mark(id, status, issue)
     return { id = id, status = status, issue = issue }
   end
   local lint = { kind = "check", pr = target, id = "check:lint", name = "lint" }
-  local typo = { kind = "thread", pr = target, id = "thread:T", path = "a.lua", line = 3, comments = {} }
+  local thread_issue = { kind = "thread", pr = target, id = "thread:T", path = "a.lua", line = 3, comments = {} }
   local restack = { kind = "restack", pr = target, id = "restack", base_oid = "B" }
   local WATCHED = {
     target = target,
     marks = {
-      mark("restack", { state = "resolving", head_oid = "H" }, restack),
-      mark("check:lint", { state = "reported", head_oid = "H", report = "Not a lint fix:\nit changes behaviour." }, lint),
-      mark("thread:T", { state = "failed", head_oid = "H", error = "agent crashed" }, typo),
-      mark("conflict", { state = "detected", head_oid = "H" }, { kind = "conflict", pr = target, id = "conflict" }),
-      mark("check:old", { state = "fixed", head_oid = "G", sha = "F" }),
+      watch_mark("restack", { state = "resolving", head_oid = "H" }, restack),
+      watch_mark("check:lint", { state = "reported", head_oid = "H", report = "Not a lint fix:\nit changes behaviour." }, lint),
+      watch_mark("thread:T", { state = "failed", head_oid = "H", error = "agent crashed" }, thread_issue),
+      watch_mark("conflict", { state = "detected", head_oid = "H" }, { kind = "conflict", pr = target, id = "conflict" }),
+      watch_mark("check:old", { state = "fixed", head_oid = "G", sha = "F" }),
     },
   }
   local entry = vim.tbl_extend("force", ENTRY, {
-    outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watch = WATCHED }) },
+    outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watched = WATCHED }) },
   })
 
   it("counts what became of a PR's issues on a row under its reason", function()
@@ -245,8 +245,8 @@ describe("queue_buffer's push and watch", function()
   end)
 
   it("adds no row for a PR nothing was found on", function()
-    assert.same({}, queue_buffer.watch_marks(nil))
-    assert.same({}, queue_buffer.watch_marks({ target = target, marks = {} }))
+    assert.same({}, queue_buffer.issue_counts(nil))
+    assert.same({}, queue_buffer.issue_counts({ target = target, marks = {} }))
   end)
 
   it("lays out a PR's reports and the resolver's errors, each under what it was about", function()
@@ -330,7 +330,7 @@ describe("queue_buffer's push and watch", function()
 
     it("hands nothing off for a PR with no reports", function()
       queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, {
-        outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watch = { target = target, marks = {} } }) },
+        outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watched = { target = target, marks = {} } }) },
       })
       press_on_pr("<M-a>")
       assert.same({}, handed)

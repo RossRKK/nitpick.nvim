@@ -69,7 +69,7 @@ local M = {}
 ---@field marks fun(pr: nitpick.resolver.PR): nitpick.watch.Mark[]
 ---@field set_resolver fun(resolver: nitpick.resolver.Resolver) for the issues not yet handed over
 
-local key_of, repo_prefix, settle, came_back -- defined below their callers
+local key_of, repo_prefix, settle_on_github, came_back -- defined below their callers
 
 --- A watcher over the outbox: observe() each fetch's issues, marks() what
 --- became of them. `on_change(dir)` is called whenever a resolution lands.
@@ -88,12 +88,12 @@ function M.new(deps)
   end
   deps.store.save(all)
 
-  local seen = {} ---@type table<string, { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }> latest observation
+  local latest_observed = {} ---@type table<string, { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }> latest observation
   local running = {} ---@type table<string, true>
   -- A PR whose fix was pushed, until a fetch shows a head other than the one it was fixed from.
   local pushed_from = {} ---@type table<string, string>
 
-  local pump
+  local start_next
 
   ---@param key string
   ---@param issue nitpick.resolver.Issue
@@ -107,7 +107,7 @@ function M.new(deps)
         pushed_from[key] = issue.pr.head_oid
       end
       local ok, err = pcall(function()
-        local st = settle(issue, resolution, deps.github)
+        local st = settle_on_github(issue, resolution, deps.github)
         local rec = all[key]
         if rec and rec.issues[issue.id] then
           rec.issues[issue.id] = st
@@ -124,7 +124,7 @@ function M.new(deps)
         vim.notify("nitpick: " .. tostring(err), vim.log.levels.ERROR)
       end
       deps.on_change(issue.pr.dir)
-      pump(key)
+      start_next(key)
     end)()
   end
 
@@ -152,11 +152,11 @@ function M.new(deps)
   --- Hand the PR's next waiting issue to the resolver, unless one is running
   --- or a pushed fix hasn't been fetched yet (its issues are of the old head).
   ---@param key string
-  function pump(key)
-    if running[key] or pushed_from[key] or not seen[key] or not all[key] then
+  function start_next(key)
+    if running[key] or pushed_from[key] or not latest_observed[key] or not all[key] then
       return
     end
-    for _, issue in ipairs(seen[key].issues) do
+    for _, issue in ipairs(latest_observed[key].issues) do
       local st = all[key].issues[issue.id]
       if st and st.state == "detected" then
         start(key, issue)
@@ -165,14 +165,14 @@ function M.new(deps)
     end
   end
 
-  local W = {}
+  local watcher = {}
 
-  function W.observe(repo, prs)
+  function watcher.observe(repo, prs)
     local observed = {} ---@type table<string, true>
     for _, it in ipairs(prs) do
       local key, head = key_of(it.pr), it.pr.head_oid
       observed[key] = true
-      seen[key] = it
+      latest_observed[key] = it
       if pushed_from[key] and pushed_from[key] ~= head then
         pushed_from[key] = nil
       end
@@ -215,27 +215,27 @@ function M.new(deps)
     local prefix = repo_prefix(repo)
     for key in pairs(all) do
       if vim.startswith(key, prefix) and not observed[key] then
-        all[key], seen[key], pushed_from[key] = nil, nil, nil
+        all[key], latest_observed[key], pushed_from[key] = nil, nil, nil
       end
     end
     deps.store.save(all)
     for _, it in ipairs(prs) do
-      pump(key_of(it.pr))
+      start_next(key_of(it.pr))
     end
   end
 
-  function W.set_resolver(r)
+  function watcher.set_resolver(r)
     resolver = r
   end
 
-  function W.marks(pr)
+  function watcher.marks(pr)
     local key = key_of(pr)
     local rec = all[key]
     if not rec then
       return {}
     end
     local out, listed = {}, {}
-    for _, issue in ipairs(seen[key] and seen[key].issues or {}) do
+    for _, issue in ipairs(latest_observed[key] and latest_observed[key].issues or {}) do
       if rec.issues[issue.id] then
         listed[issue.id] = true
         out[#out + 1] = { id = issue.id, status = rec.issues[issue.id], issue = issue }
@@ -251,7 +251,7 @@ function M.new(deps)
     return out
   end
 
-  return W
+  return watcher
 end
 
 --- Has an issue a fix was pushed for shown up again: on the fix itself, or on
@@ -270,7 +270,7 @@ end
 ---@param resolution nitpick.resolver.Resolution
 ---@param github nitpick.watch.GitHub
 ---@return nitpick.watch.Status
-function settle(issue, resolution, github)
+function settle_on_github(issue, resolution, github)
   local head = issue.pr.head_oid
   local function failed(err)
     return { state = "failed", head_oid = head, error = err }

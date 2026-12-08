@@ -220,7 +220,7 @@ describe("watch", function()
     end)
 
     -- One of each kind on `p`, by kind.
-    local function each_kind(p)
+    local function one_of_each_kind(p)
       return {
         check = check(p, "lint"),
         thread = thread(p, "PRRT_1"),
@@ -232,11 +232,11 @@ describe("watch", function()
       it("guards a " .. kind .. " like any other issue", function()
         local h = harness()
         local p = pr(7, "H1")
-        h.observe({ pr = p, issues = { each_kind(p)[kind] } })
+        h.observe({ pr = p, issues = { one_of_each_kind(p)[kind] } })
         h.calls[1].done({ kind = "fixed", sha = "F1", reply = "Done." })
         assert.equals("fixed", h.watcher.marks(p)[1].status.state)
         local fixed = pr(7, "F1")
-        h.observe({ pr = fixed, issues = { each_kind(fixed)[kind] } })
+        h.observe({ pr = fixed, issues = { one_of_each_kind(fixed)[kind] } })
         assert.equals(1, #h.calls)
         assert.equals("reported", h.watcher.marks(fixed)[1].status.state)
       end)
@@ -363,7 +363,7 @@ describe("watch", function()
       assert.same({ "check:lint=fixed" }, after.states(pr(8, "F1")))
     end)
 
-    it("reads an unreadable file as nothing kept", function()
+    it("reads an unreadable file as nothing kept, and drops a malformed record", function()
       vim.fn.mkdir(vim.fs.dirname(path), "p")
       vim.fn.writefile({ '{ "o/r#7": { "issues": 3 }, "o/r#8": "x"' }, path)
       assert.same({}, watch_store.new(path).load())
