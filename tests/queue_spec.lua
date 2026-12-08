@@ -651,6 +651,15 @@ describe("queue.classify_outbox", function()
     )
   end)
 
+  it("leaves a thread whose last word is a deleted account's as a loose end", function()
+    assert.same({ 3, "1 thread to resolve" }, {
+      verdict({
+        reviews = approved,
+        threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "pat", body = "" }, { body = "" } } } },
+      }),
+    })
+  end)
+
   it("leaves threads I've answered or that went outdated as loose ends", function()
     assert.same({ 3, "2 threads to resolve (1 outdated)" }, {
       verdict({
@@ -763,7 +772,7 @@ describe("queue.from_node (the outbox)", function()
         outdated = false,
         path = "a.lua",
         line = 3,
-        comments = { { author = "pat", body = "why?" }, { author = "ghost", body = "gone" } },
+        comments = { { author = "pat", body = "why?" }, { body = "gone" } },
       },
       { id = "T2", resolved = true, outdated = true, comments = {} },
     }, p.threads)
@@ -1107,6 +1116,15 @@ describe("queue.issues", function()
       { { kind = "restack", pr = target, id = "restack:B2", base_oid = "B2", old_base_oid = "O1" } },
       rq.issues(outbox_pr({ restack = restack }), target, "Me")
     )
+  end)
+
+  it("gives a resolver a deleted account's comment as GitHub's ghost", function()
+    local issues = rq.issues(
+      outbox_pr({ threads = { { id = "T", resolved = false, outdated = false, comments = { { body = "?" }, { author = "pat", body = "!" } } } } }),
+      target,
+      "Me"
+    )
+    assert.same({ { author = "ghost", body = "?" }, { author = "pat", body = "!" } }, issues[1].comments)
   end)
 
   it("puts the issues that change the whole PR first", function()

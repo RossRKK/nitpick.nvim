@@ -253,7 +253,7 @@ end
 ---@field outdated boolean
 ---@field path string?
 ---@field line integer? none once outdated
----@field comments { author: string, body: string }[] oldest first; the last 50
+---@field comments { author: string?, body: string }[] oldest first; the last 50; no author once their account is deleted
 
 ---@class nitpick.queue.Ctx
 ---@field me string
@@ -619,7 +619,8 @@ end
 ---@return boolean
 function M.unanswered(thread, me)
   local last = thread.comments[#thread.comments]
-  return not thread.resolved and not thread.outdated and last ~= nil and lower(last.author) ~= me
+  -- A deleted account asks nothing of me.
+  return not thread.resolved and not thread.outdated and last ~= nil and last.author ~= nil and lower(last.author) ~= me
 end
 
 --- What `pr` is stacked on, as labels: the branch it targets, and the still
@@ -689,7 +690,9 @@ function M.issues(pr, target, me)
         id = watch.THREAD_PREFIX .. t.id,
         path = t.path,
         line = t.line,
-        comments = t.comments,
+        comments = vim.tbl_map(function(c)
+          return { author = c.author or "ghost", body = c.body } -- GitHub's name for a deleted account
+        end, t.comments),
       }
     end
   end
@@ -950,7 +953,7 @@ function M.from_node(node, reviewed_by_me, repo)
     local comments = {}
     for _, c in ipairs(nodes(t.comments)) do
       comments[#comments + 1] = {
-        author = type(c.author) == "table" and str(c.author.login) or "ghost",
+        author = type(c.author) == "table" and str(c.author.login) or nil,
         body = str(c.body) or "",
       }
     end
