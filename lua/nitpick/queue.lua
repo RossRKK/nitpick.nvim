@@ -240,8 +240,11 @@ end
 ---@field retargeted_from string? the base branch it had before its last change of base
 ---@field base_oid string? the base branch's tip; none once the branch is deleted
 ---@field restack nitpick.queue.Restack? the outbox with a resolver only: it needs rebasing onto its base
----@field node_id string? GraphQL node id, which a top-level comment is posted on
----@field conversation nitpick.queue.TopComment[] the outbox with a resolver only: the top-level comments
+---@field conversation nitpick.queue.Conversation? the outbox with a resolver only
+
+---@class nitpick.queue.Conversation a PR's top-level comments
+---@field pr_node_id string the PR's GraphQL node id, which a top-level comment is posted on
+---@field comments nitpick.queue.TopComment[]
 
 ---@class nitpick.queue.TopComment a top-level comment on a PR, not on its code
 ---@field id integer databaseId
@@ -725,17 +728,18 @@ function M.issues(pr, target, me)
       }
     end
   end
-  local answered = answered_comments(pr.conversation, lower(me))
-  for i, c in ipairs(pr.conversation) do
+  local conversation = pr.conversation or { comments = {} }
+  local answered = answered_comments(conversation.comments, lower(me))
+  for i, c in ipairs(conversation.comments) do
     local id = ISSUE_ID.comment(c.id, c.updated_at)
     if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered[id] then
       issues[#issues + 1] = {
         kind = "comment",
         pr = target,
         id = id,
-        subject_id = pr.node_id,
+        subject_id = conversation.pr_node_id,
         -- What came after it, as it may already have been dealt with.
-        comments = vim.tbl_map(said, vim.list_slice(pr.conversation, i)),
+        comments = vim.tbl_map(said, vim.list_slice(conversation.comments, i)),
       }
     end
   end
@@ -1013,8 +1017,6 @@ function M.from_node(node, reviewed_by_me, repo)
     failing = {},
     pending_checks = 0,
     threads = {},
-    node_id = str(node.id),
-    conversation = {},
     mergeable = str(node.mergeable),
     merge_state = str(node.mergeStateStatus),
     base_oid = type(node.baseRef) == "table" and type(node.baseRef.target) == "table" and str(node.baseRef.target.oid) or nil,
@@ -1061,9 +1063,12 @@ function M.from_node(node, reviewed_by_me, repo)
       comments = comments,
     })
   end
-  for _, c in ipairs(nodes(node.conversation)) do
+  if type(node.conversation) == "table" and str(node.id) then
+    pr.conversation = { pr_node_id = node.id, comments = {} }
+  end
+  for _, c in ipairs(pr.conversation and nodes(node.conversation) or {}) do
     if type(c.databaseId) == "number" and str(c.updatedAt) then
-      table.insert(pr.conversation, {
+      table.insert(pr.conversation.comments, {
         id = c.databaseId,
         updated_at = c.updatedAt,
         author = type(c.author) == "table" and str(c.author.login) or nil,

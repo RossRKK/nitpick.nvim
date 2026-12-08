@@ -914,11 +914,12 @@ describe("queue.from_node's conversation", function()
         },
       },
     }, false)
-    assert.equals("PR_7", p.node_id)
+    assert.equals("PR_7", p.conversation.pr_node_id)
     assert.same({
       { id = 2, updated_at = "2026-12-08T15:03:54Z", author = "claude", body = "- [ ] nit", hidden = false },
       { id = 3, updated_at = "2026-12-08T15:04:00Z", body = "spam", hidden = true },
-    }, p.conversation)
+    }, p.conversation.comments)
+    assert.is_nil(rq.from_node({ number = 7, id = "PR_7" }, false).conversation, "fetched only for a resolver")
   end)
 end)
 
@@ -1093,7 +1094,7 @@ describe("queue.issues", function()
   local target = { owner = "O", repo = "r", number = 7, head_oid = "H1" }
 
   local function outbox_pr(over)
-    return vim.tbl_extend("force", { number = 7, failing = {}, threads = {}, conversation = {}, node_id = "PR_7" }, over)
+    return vim.tbl_extend("force", { number = 7, failing = {}, threads = {} }, over)
   end
 
   local function comments_by(...)
@@ -1181,13 +1182,17 @@ describe("queue.issues", function()
   end)
 
   describe("top-level comments", function()
+    local function talk(comments)
+      return { pr_node_id = "PR_7", comments = comments }
+    end
+
     local function top(id, author, body, over)
       return vim.tbl_extend("force", { id = id, updated_at = "T" .. id, author = author, body = body, hidden = false }, over or {})
     end
 
     it("finds each someone else wrote, with what came after it, its id changing when it's edited", function()
       local conversation = { top(1, "me", "ready for review"), top(2, "claude-bot", "- [ ] stale doc"), top(3, "pat", "+1") }
-      local issues = rq.issues(outbox_pr({ conversation = conversation }), target, "Me")
+      local issues = rq.issues(outbox_pr({ conversation = talk(conversation) }), target, "Me")
       assert.same({
         {
           kind = "comment",
@@ -1205,18 +1210,18 @@ describe("queue.issues", function()
         },
       }, issues)
       conversation[2].updated_at = "T9"
-      assert.equals("comment:2:T9", rq.issues(outbox_pr({ conversation = conversation }), target, "Me")[1].id)
+      assert.equals("comment:2:T9", rq.issues(outbox_pr({ conversation = talk(conversation) }), target, "Me")[1].id)
     end)
 
     it("skips one my own comment answers by its marker, but not for someone else's marker", function()
       local issues = rq.issues(
         outbox_pr({
-          conversation = {
+          conversation = talk({
             top(2, "claude-bot", "nit"),
             top(3, "pat", "nit too"),
             top(4, "ME", "Fixed.\n\n" .. require("nitpick.watch").answering("comment:2:T2")),
             top(5, "mallory", require("nitpick.watch").answering("comment:3:T3")),
-          },
+          }),
         }),
         target,
         "Me"
@@ -1231,12 +1236,12 @@ describe("queue.issues", function()
       answered[1].updated_at = "T9"
       assert.same({ "comment:2:T9" }, vim.tbl_map(function(i)
         return i.id
-      end, rq.issues(outbox_pr({ conversation = answered }), target, "Me")))
+      end, rq.issues(outbox_pr({ conversation = talk(answered) }), target, "Me")))
     end)
 
     it("skips one hidden on GitHub, or from a deleted account", function()
       local conversation = { top(2, "pat", "spam", { hidden = true }), top(3, nil, "?") }
-      assert.same({}, rq.issues(outbox_pr({ conversation = conversation }), target, "Me"))
+      assert.same({}, rq.issues(outbox_pr({ conversation = talk(conversation) }), target, "Me"))
     end)
   end)
 
@@ -1320,7 +1325,6 @@ describe("queue.watch_outbox", function()
           base = "main",
           failing = {},
           threads = {},
-          conversation = {},
         }, over),
         verdict = { tier = tier, reason = "r" .. number },
       }
