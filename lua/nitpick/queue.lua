@@ -240,7 +240,7 @@ end
 
 ---@class nitpick.queue.Restack a PR its base has moved on from under
 ---@field base_oid string the base branch's tip, which the PR's head doesn't contain
----@field old_base_oid string? the merged PR below it's last head, still in this PR's history
+---@field old_base_oid string? the newest commit of the merged PR below still in this PR's history
 
 ---@class nitpick.queue.FailedCheck a check that failed on the head commit
 ---@field name string
@@ -1359,8 +1359,8 @@ end
 --- only), `merged` the merged PR whose head was its previous base and
 --- `commits` its own commits (retargeted PRs only). Nil when it needn't be.
 ---@param base table? a Ref node: target { oid }, compare { behindBy }?
----@param merged table? a PullRequestConnection: nodes { headRefOid }
----@param commits table? a PullRequest node: commits { nodes { commit { oid } } }
+---@param merged table? a PullRequestConnection: nodes { commits { nodes { commit { oid } } } }
+---@param commits table? a PullRequest node: commits { nodes { commit { oid } } }, oldest first
 ---@return nitpick.queue.Restack?
 function M.restack_of(base, merged, commits)
   local base_oid = type(base) == "table" and type(base.target) == "table" and base.target.oid
@@ -1368,16 +1368,25 @@ function M.restack_of(base, merged, commits)
     return nil
   end
   local behind = type(base.compare) == "table" and (tonumber(base.compare.behindBy) or 0) > 0
-  local old = type(merged) == "table" and type(merged.nodes) == "table" and merged.nodes[1] and merged.nodes[1].headRefOid
-  local carried = false
-  local own = type(commits) == "table" and type(commits.commits) == "table" and commits.commits.nodes or {}
-  for _, c in ipairs(own) do
-    carried = carried or (type(old) == "string" and type(c.commit) == "table" and c.commit.oid == old)
+  local function oids(pr_node)
+    local nodes = type(pr_node) == "table" and type(pr_node.commits) == "table" and pr_node.commits.nodes or {}
+    return vim.tbl_map(function(c)
+      return type(c.commit) == "table" and c.commit.oid or false
+    end, nodes)
   end
-  if not (behind or carried) then
+  local below = {}
+  for _, oid in ipairs(oids(type(merged) == "table" and type(merged.nodes) == "table" and merged.nodes[1] or nil)) do
+    below[oid] = true
+  end
+  -- This PR may have branched off the PR below before its last commits.
+  local shared ---@type string?
+  for _, oid in ipairs(oids(commits)) do
+    shared = below[oid] and oid or shared
+  end
+  if not (behind or shared) then
     return nil
   end
-  return { base_oid = base_oid, old_base_oid = carried and old or nil }
+  return { base_oid = base_oid, old_base_oid = shared }
 end
 
 --- Mark which of my PRs need rebasing onto their base (pr.restack): a stacked
@@ -1411,7 +1420,8 @@ local function restacks(repo, prs, heads, default_branch)
       if below then
         vars["p" .. i] = pr.retargeted_from
         decls[#decls + 1] = ("$p%d: String!"):format(i)
-        fields[#fields + 1] = ("m%d: pullRequests(headRefName: $p%d, states: [MERGED], last: 1) { nodes { headRefOid } }"):format(i, i)
+        -- 100 commits each way covers any stack worth restacking automatically.
+        fields[#fields + 1] = ("m%d: pullRequests(headRefName: $p%d, states: [MERGED], last: 1) { nodes { commits(last: 100) { nodes { commit { oid } } } } }"):format(i, i)
         fields[#fields + 1] = ("c%d: pullRequest(number: %d) { commits(first: 100) { nodes { commit { oid } } } }"):format(i, pr.number)
       end
     end

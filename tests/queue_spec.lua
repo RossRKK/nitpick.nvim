@@ -1254,7 +1254,6 @@ end)
 describe("queue.restack_of", function()
   local base = { target = { oid = "B2" }, compare = { behindBy = 0 } }
   local behind = { target = { oid = "B2" }, compare = { behindBy = 3 } }
-  local merged = { nodes = { { headRefOid = "O1" } } }
   local function commits(...)
     return {
       commits = {
@@ -1264,6 +1263,7 @@ describe("queue.restack_of", function()
       },
     }
   end
+  local merged = { nodes = { commits("O0", "O1") } }
 
   it("restacks a stacked PR whose base moved on from under it", function()
     assert.same({ base_oid = "B2" }, rq.restack_of(behind))
@@ -1276,6 +1276,12 @@ describe("queue.restack_of", function()
   it("restacks a retargeted PR still carrying the merged PR below it, saying where that ended", function()
     local retargeted = { target = { oid = "M9" } }
     assert.same({ base_oid = "M9", old_base_oid = "O1" }, rq.restack_of(retargeted, merged, commits("O0", "O1", "C1")))
+  end)
+
+  it("cuts a retargeted PR at the newest commit it shares with the PR below, which went on after it branched", function()
+    local went_on = { nodes = { commits("O0", "O1", "O2") } }
+    local retargeted = { target = { oid = "M9" } }
+    assert.same({ base_oid = "M9", old_base_oid = "O1" }, rq.restack_of(retargeted, went_on, commits("O0", "O1", "C1")))
   end)
 
   it("leaves a retargeted PR already rebased off the PR below", function()
