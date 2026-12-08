@@ -149,23 +149,24 @@ finds, per PR:
 
 | `kind`     | `id`                     | When                                                                  |
 | ---------- | ------------------------ | --------------------------------------------------------------------- |
-| `restack`  | `restack`                | a stacked PR's base has commits its head lacks, or a PR retargeted after the PR below it merged still carries that PR's commits (`base_oid`, and then `old_base_oid`) |
-| `conflict` | `conflict`               | GitHub reports it as conflicting                                      |
+| `restack`  | `restack:<base_oid>`     | a PR stacked on another of yours lacks commits of its base, or a PR retargeted after the PR below it merged still carries that PR's commits (`base_oid`, and then `old_base_oid`, the newest of them it carries) |
+| `conflict` | `conflict:<base tip oid>` | GitHub reports it as conflicting                                     |
 | `check`    | `check:<name>`           | a check failed on the head (not cancelled, timed out or running)      |
-| `thread`   | `thread:<thread id>`     | an unresolved thread on current code where someone else has the last word |
+| `thread`   | `thread:<thread id>`     | an unresolved thread on current code where someone else has the last word (`thread_id`, `path`, `line`, `comments`) |
 
 Each issue carries `pr` (owner, repo, number, head and base refs, the head it
 was seen on, whether it is stacked, and the repo's main worktree root).
 `done` takes `{ kind = "fixed", sha, reply? }` (a thread needs `reply`, which
 nitpick posts on it before resolving it), `{ kind = "reported", report }` or
-`{ kind = "failed", error }`; the types are in `lua/nitpick/watch.lua`.
+`{ kind = "failed", error }`, exactly once; the types are in `lua/nitpick/watch.lua`.
 
 One issue per PR runs at a time, the rest queued. Each issue goes detected,
 resolving, then fixed, reported or failed, kept in
 `stdpath("state")/nitpick/watch.json` so a restart neither re-runs nor
 forgets one. An issue gets one automatic attempt per PR: if it comes back
 after a fix, on a later head, it is reported with a note rather than handed
-over again, and a reported issue stays so until it goes away.
+over again, and a reported issue stays so until it goes away. A restack or
+conflict against a base that has since moved is a new issue.
 
 In the queue buffer each outbox PR counts its issues as queued, resolving,
 auto-fixed, reported and resolver failed, and one with a report is to fix.
