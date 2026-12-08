@@ -732,6 +732,7 @@ function M.issues(pr, target, me)
   local answered_issues = answered_comments(top_comments.comments, lower(me))
   for i, c in ipairs(top_comments.comments) do
     local id = ISSUE_ID.comment(c.id, c.updated_at)
+    -- A deleted account's comment has no one left to answer.
     if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered_issues[id] then
       issues[#issues + 1] = {
         kind = "comment",
@@ -753,7 +754,7 @@ function for_resolver(c)
   return { author = c.author or "ghost", body = c.body } -- GitHub's name for a deleted account
 end
 
---- The comment issues one of mine answers, by its marker.
+--- The comment issues I've answered: only my markers count, so no one else can clear a comment.
 ---@param comments nitpick.queue.TopComment[]
 ---@param me string lowercased
 ---@return table<string, true> issue ids
@@ -1222,7 +1223,7 @@ local OUTBOX_FIELDS = [[
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { %s } } } } }
   %s
 ]]
--- The top-level comments, each one an issue for a resolver.
+-- The top-level comments, and the PR's node id an answer to one is posted on.
 local CONVERSATION = [[
   id
   top_comments: comments(last: 50) { nodes { databaseId updatedAt isMinimized author { login } body } }

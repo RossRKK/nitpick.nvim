@@ -299,8 +299,7 @@ function came_back(fixed, head)
   return head ~= fixed.head_oid or head == fixed.sha
 end
 
---- Whether a no-action judgment still stands. A comment's id changes when it's edited, and a new head doesn't change what
---- it says; anything else was judged on the code at a head.
+--- Whether a no-action judgment still stands: a comment's until it's edited (its id changes), anything else's only at its head.
 ---@param issue nitpick.resolver.Issue
 ---@param judged { head_oid: string }
 ---@param head string
@@ -309,8 +308,7 @@ function judged_for(issue, judged, head)
   return issue.kind == "comment" or judged.head_oid == head
 end
 
---- The line a top-level answer to comment issue `issue_id` ends with: top-level comments have no threads, so this is
---- what ties the answer to what it answers. Naming the issue, it names the comment's edit, so a later edit isn't answered.
+--- The hidden line ending an answer to `issue_id`, as top-level comments have no threads; it names the edit answered.
 ---@param issue_id string
 ---@return string
 function M.answering(issue_id)
