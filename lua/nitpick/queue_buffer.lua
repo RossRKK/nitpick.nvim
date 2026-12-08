@@ -58,6 +58,7 @@ end
 -- Setup's hooks (see M.setup).
 local open, details = default_open, no_details
 local hand_off ---@type fun(pr: nitpick.resolver.PR, reports: nitpick.resolver.Report[])?
+local float_size -- defined below its caller
 
 local states = {} ---@type table<integer, { dir: string, rows: table<integer, nitpick.QueueRow> }>
 
@@ -330,7 +331,7 @@ function M.report_lines(pr, watched)
   return lines
 end
 
---- Open the reports and resolver errors on the PR on `row` in a scratch buffer, in a split.
+--- Open the reports and resolver errors on the PR on `row` in a float over the editor.
 ---@param row nitpick.QueueRow
 function M.read_reports(row)
   local lines = M.report_lines(row.pr, row.watched)
@@ -343,8 +344,49 @@ function M.read_reports(row)
   vim.bo[buf].filetype = "markdown"
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = "wipe"
-  vim.cmd("botright split")
-  vim.api.nvim_win_set_buf(0, buf)
+  local width, height = float_size(lines)
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.floor((vim.o.lines - height) / 2) - 1,
+    col = math.floor((vim.o.columns - width) / 2),
+    border = "rounded",
+    title = (" #%d %s "):format(row.pr.number, row.pr.title),
+    title_pos = "center",
+    footer = " q close \u{b7} <M-a> hand off to an agent ",
+    footer_pos = "center",
+  })
+  vim.wo[win].wrap = true
+  vim.wo[win].linebreak = true
+  local function close()
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
+    end
+  end
+  for _, lhs in ipairs({ "q", "<Esc>" }) do
+    vim.keymap.set("n", lhs, close, { buffer = buf, desc = "Close the reports" })
+  end
+  vim.keymap.set("n", "<M-a>", function()
+    close()
+    M.hand_off_row(row)
+  end, { buffer = buf, desc = "Hand these reports to an agent" })
+end
+
+--- The reports float's size: its content's, wrapped, within the editor less a margin.
+---@param lines string[]
+---@return integer width, integer height
+function float_size(lines)
+  local widest = 0
+  for _, line in ipairs(lines) do
+    widest = math.max(widest, vim.fn.strdisplaywidth(line))
+  end
+  local width = math.max(40, math.min(widest, vim.o.columns - 8, 100))
+  local height = 0
+  for _, line in ipairs(lines) do
+    height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
+  end
+  return width, math.max(1, math.min(height, vim.o.lines - 6))
 end
 
 ---@param row nitpick.QueueRow

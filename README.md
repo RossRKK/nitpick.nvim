@@ -170,7 +170,8 @@ conflict against a base that has since moved is a new issue.
 
 In the queue buffer each outbox PR counts its issues as queued, resolving,
 auto-fixed, reported and resolver failed, and one with a report is to fix.
-`<M-r>` reads a PR's reports in a scratch buffer, and `<M-a>` hands them to
+`<M-r>` reads a PR's reports in a float (`q` or `<Esc>` closes it), and `<M-a>`,
+on the PR or in that float, hands them to
 `require("nitpick.queue_buffer").setup({ hand_off = function(pr, reports) end })`,
 each report `{ issue, report }`, to start an agent on them.
 

@@ -290,6 +290,11 @@ describe("queue_buffer's push and watch", function()
           vim.api.nvim_buf_delete(buf, { force = true })
         end
       end
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        if vim.api.nvim_win_get_config(win).relative ~= "" then
+          vim.api.nvim_win_close(win, true)
+        end
+      end
       vim.cmd("only")
     end)
 
@@ -301,11 +306,36 @@ describe("queue_buffer's push and watch", function()
       vim.cmd("normal " .. vim.api.nvim_replace_termcodes(keys, true, false, true))
     end
 
-    it("reads a PR's reports in a scratch buffer", function()
+    local function press(keys)
+      vim.cmd("normal " .. vim.api.nvim_replace_termcodes(keys, true, false, true))
+    end
+
+    it("reads a PR's reports in a float over the queue, titled with the PR", function()
+      local queue_win = vim.api.nvim_get_current_win()
       press_on_pr("<M-r>")
-      assert.equals(2, #vim.api.nvim_list_wins())
+      local float = vim.api.nvim_get_current_win()
+      assert.are_not.equal(queue_win, float)
+      local config = vim.api.nvim_win_get_config(float)
+      assert.equals("editor", config.relative)
+      assert.equals(" #12 PR 12 ", config.title[1][1])
+      assert.is_true(vim.wo[float].wrap)
       assert.same(queue_buffer.report_lines(entry.outbox[1].pr, WATCHED), vim.api.nvim_buf_get_lines(0, 0, -1, false))
       assert.equals("markdown", vim.bo.filetype)
+    end)
+
+    it("closes the float on q", function()
+      press_on_pr("<M-r>")
+      local float = vim.api.nvim_get_current_win()
+      press("q")
+      assert.is_false(vim.api.nvim_win_is_valid(float))
+    end)
+
+    it("hands the float's PR's reports off from it, closing it", function()
+      press_on_pr("<M-r>")
+      local float = vim.api.nvim_get_current_win()
+      press("<M-a>")
+      assert.is_false(vim.api.nvim_win_is_valid(float))
+      assert.same({ { pr = target, reports = { { issue = lint, report = "Not a lint fix:\nit changes behaviour." } } } }, handed)
     end)
 
     it("hands a PR's reports, and only those, to setup's hand_off", function()
