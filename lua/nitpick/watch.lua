@@ -36,7 +36,8 @@ local M = {}
 ---@field issue nitpick.resolver.Issue
 ---@field report string
 
---- Called once per issue; calls `done` once, later, on the main loop.
+--- Called once per issue. It must call `done` exactly once, later, on the main loop:
+--- until it does, the PR's other issues wait.
 ---@alias nitpick.resolver.Resolver fun(issue: nitpick.resolver.Issue, done: fun(resolution: nitpick.resolver.Resolution))
 
 ---@alias nitpick.watch.Status
@@ -99,16 +100,26 @@ function M.new(deps)
   ---@param resolution nitpick.resolver.Resolution
   local function finish(key, issue, resolution)
     coroutine.wrap(function()
-      local st = settle(issue, resolution, deps.github)
-      local rec = all[key]
-      if rec and rec.issues[issue.id] then
-        rec.issues[issue.id] = st
-        if st.state == "fixed" then
-          pushed_from[key] = st.head_oid
+      local ok, err = pcall(function()
+        local st = settle(issue, resolution, deps.github)
+        local rec = all[key]
+        if rec and rec.issues[issue.id] then
+          rec.issues[issue.id] = st
+          if st.state == "fixed" then
+            pushed_from[key] = st.head_oid
+          end
+          deps.store.save(all)
         end
-        deps.store.save(all)
-      end
+      end)
+      -- Whatever broke, the PR's next issue mustn't wait on this one forever.
       running[key] = nil
+      if not ok then
+        local rec = all[key]
+        if rec and rec.issues[issue.id] then
+          rec.issues[issue.id] = { state = "failed", head_oid = issue.pr.head_oid, error = tostring(err) }
+        end
+        vim.notify("nitpick: " .. tostring(err), vim.log.levels.ERROR)
+      end
       deps.on_change(issue.pr.dir)
       pump(key)
     end)()

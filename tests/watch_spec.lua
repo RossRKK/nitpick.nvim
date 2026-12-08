@@ -59,6 +59,9 @@ local function harness(opts)
     store = h.store,
     github = {
       reply = function(id, body)
+        if opts.github_raises then
+          error(opts.github_raises, 0)
+        end
         h.github[#h.github + 1] = { "reply", id, body }
         return opts.reply_err == nil, opts.reply_err
       end,
@@ -129,6 +132,17 @@ describe("watch", function()
     assert.equals("failed", h.watcher.marks(p)[1].status.state)
     assert.truthy(h.watcher.marks(p)[1].status.error:find("boom", 1, true))
     assert.equals("failed", h.watcher.marks(p8)[1].status.state)
+  end)
+
+  it("moves on to the PR's next issue when settling one breaks", function()
+    local h = harness({ github_raises = "gh vanished" })
+    local p = pr(7)
+    h.observe({ pr = p, issues = { thread(p, "PRRT_1"), check(p, "lint") } })
+    h.calls[1].done({ kind = "fixed", sha = "F1", reply = "Fixed." })
+    assert.same({ state = "failed", head_oid = "H1", error = "gh vanished" }, h.watcher.marks(p)[1].status)
+    local moved = pr(7, "F1")
+    h.observe({ pr = moved, issues = { check(moved, "lint") } })
+    assert.same({ "thread:PRRT_1", "check:lint" }, h.handed())
   end)
 
   it("takes only the first answer", function()

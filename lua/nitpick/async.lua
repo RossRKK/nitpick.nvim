@@ -12,7 +12,10 @@ function M.sh(cmd, cwd, stdin)
   local co = assert(coroutine.running(), "nitpick: must run inside a coroutine")
   vim.system(cmd, { text = true, cwd = cwd, stdin = stdin }, function(obj)
     vim.schedule(function()
-      coroutine.resume(co, obj)
+      local ok, err = coroutine.resume(co, obj)
+      if not ok then
+        vim.notify("nitpick: " .. tostring(err), vim.log.levels.ERROR)
+      end
     end)
   end)
   return coroutine.yield()
