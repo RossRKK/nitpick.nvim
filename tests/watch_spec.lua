@@ -38,7 +38,7 @@ local function comment(p, id, updated_at)
     kind = "comment",
     pr = p,
     id = ("comment:%d:%s"):format(id, updated_at),
-    subject_id = "PR_" .. p.number,
+    pr_node_id = "PR_" .. p.number,
     comments = { { author = "claude", body = "- [ ] stale doc" } },
   }
 end
@@ -82,8 +82,8 @@ local function harness(opts)
         h.github[#h.github + 1] = { "resolve", id }
         return opts.resolve_err == nil, opts.resolve_err
       end,
-      comment = function(subject_id, body)
-        h.github[#h.github + 1] = { "comment", subject_id, body }
+      post_on_pr = function(pr_node_id, body)
+        h.github[#h.github + 1] = { "comment", pr_node_id, body }
         return opts.comment_err == nil, opts.comment_err
       end,
     },
@@ -487,7 +487,7 @@ describe("watch", function()
     it("gets the resolver's reply posted on the PR, marked as answering it", function()
       local h, st = fix_comment({}, { kind = "fixed", sha = "F1", reply = "Fixed the doc." })
       assert.same({ { "comment", "PR_7", "Fixed the doc.\n\n<!-- nitpick:answers comment:42:T1 -->" } }, h.github)
-      assert.same({ "comment:42:T1" }, watch.answered(h.github[1][3]))
+      assert.same({ "comment:42:T1" }, watch.answers_in(h.github[1][3]))
       assert.same({ state = "fixed", head_oid = "H1", sha = "F1" }, st)
     end)
 

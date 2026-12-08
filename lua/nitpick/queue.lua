@@ -240,9 +240,9 @@ end
 ---@field retargeted_from string? the base branch it had before its last change of base
 ---@field base_oid string? the base branch's tip; none once the branch is deleted
 ---@field restack nitpick.queue.Restack? the outbox with a resolver only: it needs rebasing onto its base
----@field conversation nitpick.queue.Conversation? the outbox with a resolver only
+---@field top_comments nitpick.queue.TopComments? the outbox with a resolver only
 
----@class nitpick.queue.Conversation a PR's top-level comments
+---@class nitpick.queue.TopComments a PR's top-level comments
 ---@field pr_node_id string the PR's GraphQL node id, which a top-level comment is posted on
 ---@field comments nitpick.queue.TopComment[]
 
@@ -669,7 +669,7 @@ function M.below(pr, ctx)
   return out
 end
 
-local said, answered_comments -- defined below their caller
+local for_resolver, answered_comments -- defined below their caller
 
 -- Each issue's id, from what it is about: stable while it's the same issue.
 local ISSUE_ID = {
@@ -724,22 +724,22 @@ function M.issues(pr, target, me)
         thread_id = t.id,
         path = t.path,
         line = t.line,
-        comments = vim.tbl_map(said, t.comments),
+        comments = vim.tbl_map(for_resolver, t.comments),
       }
     end
   end
-  local conversation = pr.conversation or { comments = {} }
-  local answered = answered_comments(conversation.comments, lower(me))
-  for i, c in ipairs(conversation.comments) do
+  local top_comments = pr.top_comments or { comments = {} }
+  local answered_issues = answered_comments(top_comments.comments, lower(me))
+  for i, c in ipairs(top_comments.comments) do
     local id = ISSUE_ID.comment(c.id, c.updated_at)
-    if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered[id] then
+    if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered_issues[id] then
       issues[#issues + 1] = {
         kind = "comment",
         pr = target,
         id = id,
-        subject_id = conversation.pr_node_id,
+        pr_node_id = top_comments.pr_node_id,
         -- What came after it, as it may already have been dealt with.
-        comments = vim.tbl_map(said, vim.list_slice(conversation.comments, i)),
+        comments = vim.tbl_map(for_resolver, vim.list_slice(top_comments.comments, i)),
       }
     end
   end
@@ -749,19 +749,19 @@ end
 --- A comment as a resolver reads it.
 ---@param c { author: string?, body: string }
 ---@return { author: string, body: string }
-function said(c)
+function for_resolver(c)
   return { author = c.author or "ghost", body = c.body } -- GitHub's name for a deleted account
 end
 
 --- The comment issues one of mine answers, by its marker.
----@param conversation nitpick.queue.TopComment[]
+---@param comments nitpick.queue.TopComment[]
 ---@param me string lowercased
 ---@return table<string, true> issue ids
-function answered_comments(conversation, me)
+function answered_comments(comments, me)
   local out = {}
-  for _, c in ipairs(conversation) do
+  for _, c in ipairs(comments) do
     if c.author and lower(c.author) == me then
-      for _, id in ipairs(watch.answered(c.body)) do
+      for _, id in ipairs(watch.answers_in(c.body)) do
         out[id] = true
       end
     end
@@ -1063,12 +1063,12 @@ function M.from_node(node, reviewed_by_me, repo)
       comments = comments,
     })
   end
-  if type(node.conversation) == "table" and str(node.id) then
-    pr.conversation = { pr_node_id = node.id, comments = {} }
+  if type(node.top_comments) == "table" and str(node.id) then
+    pr.top_comments = { pr_node_id = node.id, comments = {} }
   end
-  for _, c in ipairs(pr.conversation and nodes(node.conversation) or {}) do
+  for _, c in ipairs(pr.top_comments and nodes(node.top_comments) or {}) do
     if type(c.databaseId) == "number" and str(c.updatedAt) then
-      table.insert(pr.conversation.comments, {
+      table.insert(pr.top_comments.comments, {
         id = c.databaseId,
         updated_at = c.updatedAt,
         author = type(c.author) == "table" and str(c.author.login) or nil,
@@ -1225,7 +1225,7 @@ local OUTBOX_FIELDS = [[
 -- The top-level comments, each one an issue for a resolver.
 local CONVERSATION = [[
   id
-  conversation: comments(last: 50) { nodes { databaseId updatedAt isMinimized author { login } body } }
+  top_comments: comments(last: 50) { nodes { databaseId updatedAt isMinimized author { login } body } }
 ]]
 local CONTEXTS = [[
   pageInfo { hasNextPage endCursor }
@@ -2012,8 +2012,8 @@ function M.setup(opts)
             return pr_api.write_comment("reply", thread_id, body)
           end,
           resolve_thread = pr_api.resolve_thread,
-          comment = function(subject_id, body)
-            return pr_api.write_comment("new", subject_id, body)
+          post_on_pr = function(pr_node_id, body)
+            return pr_api.write_comment("new", pr_node_id, body)
           end,
         },
         on_change = refetch,

@@ -901,12 +901,12 @@ describe("queue.from_node (the outbox)", function()
   end
 end)
 
-describe("queue.from_node's conversation", function()
+describe("queue.from_node's top_comments", function()
   it("reads the top-level comments and the PR's node id, dropping one without an id or edit time", function()
     local p = rq.from_node({
       number = 7,
       id = "PR_7",
-      conversation = {
+      top_comments = {
         nodes = {
           { databaseId = 2, updatedAt = "2026-12-08T15:03:54Z", isMinimized = false, author = { login = "claude" }, body = "- [ ] nit" },
           { databaseId = 3, updatedAt = "2026-12-08T15:04:00Z", isMinimized = true, author = nil, body = "spam" },
@@ -914,19 +914,19 @@ describe("queue.from_node's conversation", function()
         },
       },
     }, false)
-    assert.equals("PR_7", p.conversation.pr_node_id)
+    assert.equals("PR_7", p.top_comments.pr_node_id)
     assert.same({
       { id = 2, updated_at = "2026-12-08T15:03:54Z", author = "claude", body = "- [ ] nit", hidden = false },
       { id = 3, updated_at = "2026-12-08T15:04:00Z", body = "spam", hidden = true },
-    }, p.conversation.comments)
-    assert.is_nil(rq.from_node({ number = 7, id = "PR_7" }, false).conversation, "fetched only for a resolver")
+    }, p.top_comments.comments)
+    assert.is_nil(rq.from_node({ number = 7, id = "PR_7" }, false).top_comments, "fetched only for a resolver")
   end)
 end)
 
 describe("queue.outbox_fields", function()
   it("asks for the top-level comments only for a resolver", function()
-    assert.truthy(rq.outbox_fields(true):find("conversation: comments", 1, true))
-    assert.falsy(rq.outbox_fields(false):find("conversation: comments", 1, true))
+    assert.truthy(rq.outbox_fields(true):find("top_comments: comments", 1, true))
+    assert.falsy(rq.outbox_fields(false):find("top_comments: comments", 1, true))
   end)
 
   it("asks for thread comments' bodies only for a resolver", function()
@@ -1192,31 +1192,31 @@ describe("queue.issues", function()
 
     it("finds each someone else wrote, with what came after it, its id changing when it's edited", function()
       local conversation = { top(1, "me", "ready for review"), top(2, "claude-bot", "- [ ] stale doc"), top(3, "pat", "+1") }
-      local issues = rq.issues(outbox_pr({ conversation = talk(conversation) }), target, "Me")
+      local issues = rq.issues(outbox_pr({ top_comments = talk(conversation) }), target, "Me")
       assert.same({
         {
           kind = "comment",
           pr = target,
           id = "comment:2:T2",
-          subject_id = "PR_7",
+          pr_node_id = "PR_7",
           comments = { { author = "claude-bot", body = "- [ ] stale doc" }, { author = "pat", body = "+1" } },
         },
         {
           kind = "comment",
           pr = target,
           id = "comment:3:T3",
-          subject_id = "PR_7",
+          pr_node_id = "PR_7",
           comments = { { author = "pat", body = "+1" } },
         },
       }, issues)
       conversation[2].updated_at = "T9"
-      assert.equals("comment:2:T9", rq.issues(outbox_pr({ conversation = talk(conversation) }), target, "Me")[1].id)
+      assert.equals("comment:2:T9", rq.issues(outbox_pr({ top_comments = talk(conversation) }), target, "Me")[1].id)
     end)
 
     it("skips one my own comment answers by its marker, but not for someone else's marker", function()
       local issues = rq.issues(
         outbox_pr({
-          conversation = talk({
+          top_comments = talk({
             top(2, "claude-bot", "nit"),
             top(3, "pat", "nit too"),
             top(4, "ME", "Fixed.\n\n" .. require("nitpick.watch").answering("comment:2:T2")),
@@ -1236,12 +1236,12 @@ describe("queue.issues", function()
       answered[1].updated_at = "T9"
       assert.same({ "comment:2:T9" }, vim.tbl_map(function(i)
         return i.id
-      end, rq.issues(outbox_pr({ conversation = talk(answered) }), target, "Me")))
+      end, rq.issues(outbox_pr({ top_comments = talk(answered) }), target, "Me")))
     end)
 
     it("skips one hidden on GitHub, or from a deleted account", function()
       local conversation = { top(2, "pat", "spam", { hidden = true }), top(3, nil, "?") }
-      assert.same({}, rq.issues(outbox_pr({ conversation = talk(conversation) }), target, "Me"))
+      assert.same({}, rq.issues(outbox_pr({ top_comments = talk(conversation) }), target, "Me"))
     end)
   end)
 

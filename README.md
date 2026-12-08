@@ -153,7 +153,7 @@ finds, per PR:
 | `conflict` | `conflict:<base tip oid>` | GitHub reports it as conflicting                                     |
 | `check`    | `check:<name>`           | a check failed on the head (not cancelled, timed out or running)      |
 | `thread`   | `thread:<thread id>`     | an unresolved thread on current code where someone else has the last word (`thread_id`, `path`, `line`, `comments`) |
-| `comment`  | `comment:<databaseId>:<updatedAt>` | a top-level comment someone else wrote, not hidden, that no comment of yours answers (`subject_id`, the PR's node id, and `comments`: it, then the ones after it) |
+| `comment`  | `comment:<databaseId>:<updatedAt>` | a top-level comment someone else wrote, not hidden, that no comment of yours answers (`pr_node_id`, the PR's node id, and `comments`: it, then the ones after it) |
 
 Each issue carries `pr` (owner, repo, number, head and base refs, the head it
 was seen on, whether it is stacked, and the repo's main worktree root).

@@ -15,7 +15,7 @@ local M = {}
 ---@alias nitpick.resolver.Issue
 ---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
 ---| { kind: "thread", pr: nitpick.resolver.PR, id: string, thread_id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
----| { kind: "comment", pr: nitpick.resolver.PR, id: string, subject_id: string, comments: { author: string, body: string }[] } a top-level comment, then those after it; id: comment:<databaseId>:<updatedAt>, so an edit is a new issue; subject_id: the PR's node id, which the answer is posted on
+---| { kind: "comment", pr: nitpick.resolver.PR, id: string, pr_node_id: string, comments: { author: string, body: string }[] } a top-level comment, then those after it; id: comment:<databaseId>:<updatedAt>, so an edit is a new issue; pr_node_id: the PR's node id, which the answer is posted on
 ---| { kind: "conflict", pr: nitpick.resolver.PR, id: string } id: conflict:<base tip oid>, so the base moving on is a new issue
 ---| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } id: restack:<base_oid>; old_base_oid: for rebase --onto base_oid old_base_oid
 
@@ -52,7 +52,7 @@ local M = {}
 ---@class nitpick.watch.GitHub the calls a fixed thread or comment needs, run inside a coroutine
 ---@field reply fun(thread_id: string, body: string): boolean, string?
 ---@field resolve_thread fun(thread_id: string): boolean, string?
----@field comment fun(subject_id: string, body: string): boolean, string? a new top-level comment on the PR
+---@field post_on_pr fun(pr_node_id: string, body: string): boolean, string? a new top-level comment on the PR
 
 ---@class nitpick.watch.Mark one issue on a PR, as the outbox shows it
 ---@field id string
@@ -320,7 +320,7 @@ end
 --- The comment issues a body answers, by the markers answering() puts in it.
 ---@param body string
 ---@return string[] issue ids
-function M.answered(body)
+function M.answers_in(body)
   local out = {}
   for id in body:gmatch("<!%-%- nitpick:answers (%S+) %-%->") do
     out[#out + 1] = id
@@ -361,7 +361,7 @@ function settle_on_github(issue, resolution, github)
     return failed(("the resolver fixed a %s without a reply to post on it"):format(issue.kind))
   end
   if issue.kind == "comment" then
-    local ok, err = github.comment(issue.subject_id, resolution.reply .. "\n\n" .. M.answering(issue.id))
+    local ok, err = github.post_on_pr(issue.pr_node_id, resolution.reply .. "\n\n" .. M.answering(issue.id))
     if not ok then
       return failed("pushed " .. resolution.sha .. ", but answering the comment failed: " .. tostring(err))
     end
