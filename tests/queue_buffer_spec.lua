@@ -313,6 +313,21 @@ describe("queue_buffer's push and watch", function()
       assert.same({ { pr = target, reports = { { issue = lint, report = "Not a lint fix:\nit changes behaviour." } } } }, handed)
     end)
 
+    it("says an inbox PR has no reports to hand off, whatever setup has", function()
+      queue_buffer.setup({ details = size })
+      local said
+      local notify = vim.notify
+      vim.notify = function(msg)
+        said = msg
+      end
+      local buf = queue_buffer.buffer("/repo/wt")
+      vim.api.nvim_win_set_buf(0, buf)
+      vim.api.nvim_win_set_cursor(0, { vim.fn.index(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "### #8505 PR 8505") + 1, 0 })
+      vim.cmd("normal " .. vim.api.nvim_replace_termcodes("<M-a>", true, false, true))
+      vim.notify = notify
+      assert.equals("nitpick: no reports on #8505 to hand off", said)
+    end)
+
     it("hands nothing off for a PR with no reports", function()
       queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, {
         outbox = { vim.tbl_extend("force", item(12, 1, "me"), { watch = { target = target, marks = {} } }) },

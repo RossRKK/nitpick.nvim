@@ -360,10 +360,10 @@ end
 ---@param row nitpick.QueueRow
 function M.hand_off(row)
   local reports = M.reports(row.watch)
-  if not hand_off then
-    vim.notify("nitpick: setup({ hand_off }) isn't set", vim.log.levels.WARN)
-  elseif #reports == 0 then
+  if #reports == 0 then
     vim.notify(("nitpick: no reports on #%d to hand off"):format(row.pr.number))
+  elseif not hand_off then
+    vim.notify("nitpick: setup({ hand_off }) isn't set", vim.log.levels.WARN)
   else
     hand_off(row.watch.target, reports)
   end
