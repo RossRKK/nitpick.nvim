@@ -134,9 +134,11 @@ with its author and reason under it. Your team's PRs are only counted, so what
 is on you stays near the top. It is redrawn as the queue changes and never
 wraps. `<CR>` on any of a PR's lines hands it to `setup({ open })` (default:
 open it in the browser), `gx` opens it in the browser, and `<M-c>`/`<M-x>` mark
-Each PR's number is drawn bold white on one of 16 colours picked by a hash of it, here and in the PR buffer's stack, where it is a pill between Nerd Font half-circle caps (`require("nitpick.pr_colour").pill(number)` for your own views' virt_text, `.hl(number)` for text; `NitpickPrBanner1`..`16` and their caps `NitpickPrCap1`..`16`: Claude Code's session colours and Tailwind's 600 shades between them; set your own groups to change them), so neighbouring PRs stand apart. one of the inbox's PRs as replied or mute it. `setup({ details })` adds
+one of the inbox's PRs as replied or mute it. `setup({ details })` adds
 your own lines under each PR, such as its diff size. `attach(buf, dir)` makes
 any buffer show the queue, and `detach(buf)` hands it back.
+
+Each PR's number is drawn bold white on one of 16 colours picked by a hash of it, here and in the PR buffer's stack, where it is a pill between Nerd Font half-circle caps (`require("nitpick.pr_colour").pill(number)` for your own views' virt_text, `.hl(number)` for text; `NitpickPrBanner1`..`16` and their caps `NitpickPrCap1`..`16`: Claude Code's session colours and Tailwind's 600 shades between them; set your own groups to change them), so neighbouring PRs stand apart.
 
 ### Push and watch
 
