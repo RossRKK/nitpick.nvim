@@ -138,6 +138,39 @@ Each PR's number is drawn bold white on one of 16 colours picked by a hash of it
 your own lines under each PR, such as its diff size. `attach(buf, dir)` makes
 any buffer show the queue, and `detach(buf)` hands it back.
 
+### Push and watch
+
+`require("nitpick.queue").setup({ resolver })` hands what's wrong with your
+open PRs to `resolver(issue, done)`, which fixes it and pushes, or writes a
+report for the next agent. Without a resolver none of this runs. Each fetch
+finds, per PR:
+
+| `kind`     | `id`                     | When                                                                  |
+| ---------- | ------------------------ | --------------------------------------------------------------------- |
+| `restack`  | `restack`                | a stacked PR's base has commits its head lacks, or a PR retargeted after the PR below it merged still carries that PR's commits (`base_oid`, and then `old_base_oid`) |
+| `conflict` | `conflict`               | GitHub reports it as conflicting                                      |
+| `check`    | `check:<name>`           | a check failed on the head (not cancelled, timed out or running)      |
+| `thread`   | `thread:<thread id>`     | an unresolved thread on current code where someone else has the last word |
+
+Each issue carries `pr` (owner, repo, number, head and base refs, the head it
+was seen on, whether it is stacked, and the repo's main worktree root).
+`done` takes `{ kind = "fixed", sha, reply? }` (a thread needs `reply`, which
+nitpick posts on it before resolving it), `{ kind = "reported", report }` or
+`{ kind = "failed", error }`; the types are in `lua/nitpick/watch.lua`.
+
+One issue per PR runs at a time, the rest queued. Each issue goes detected,
+resolving, then fixed, reported or failed, kept in
+`stdpath("state")/nitpick/watch.json` so a restart neither re-runs nor
+forgets one. An issue gets one automatic attempt per PR: if it comes back
+after a fix, on a later head, it is reported with a note rather than handed
+over again, and a reported issue stays so until it goes away.
+
+In the queue buffer each outbox PR counts its issues as resolving, auto-fixed,
+needs you (a report) and resolver failed, and one with a report is to fix.
+`<M-r>` reads a PR's reports in a scratch buffer, and `<M-a>` hands them to
+`require("nitpick.queue_buffer").setup({ hand_off = function(pr, reports) end })`,
+each report `{ issue, report }`, to start an agent on them.
+
 ## On GitHub
 
 [`userscript/nitpick-pr-colour.user.js`][userscript] draws each PR number on
@@ -155,7 +188,8 @@ nix develop -c make test   # or: nix flake check
 
 Headless plenary/busted, with nvim, plenary, git and jj from the flake; covers the tree-decorator set (which paths light up once
 comments and drafts are folded together), the line remap across edits,
-comment navigation, the inbox's CODEOWNERS matching and tiers, and the PR buffer: GitHub's reply read from recorded
+comment navigation, the inbox's CODEOWNERS matching and tiers, push and watch's issues, states and loop guard
+through a stand-in resolver, and the PR buffer: GitHub's reply read from recorded
 fixtures (`tests/fixtures`), its header, and saving through a stand-in client.
 
 [neo-tree]: https://github.com/nvim-neo-tree/neo-tree.nvim
