@@ -487,6 +487,7 @@ end
 ---@field repo { owner: string, name: string }
 ---@field open_refs table<string, true> ref_key()s of the open PRs among the `Depends-On`s
 
+-- A rollup state, or a check's result, that faults the code; a cancelled, timed-out or blocked run says nothing about it.
 local CHECKS_FAILED = { FAILURE = true, ERROR = true }
 local TO_FIX = 1
 local CHECKS_PENDING = { PENDING = true, EXPECTED = true }
@@ -653,10 +654,6 @@ function M.below(pr, ctx)
   return out
 end
 
--- Check results that say the code failed it; a cancelled, timed-out or blocked
--- run says nothing about the code.
-local CHECK_FAILURES = { FAILURE = true, ERROR = true }
-
 --- What a resolver could fix on one of my PRs, `target` as the resolver is
 --- given it, the PR-wide issues first: a restack, a conflict, then each check
 --- that failed on the head, then each thread someone else has the last word in.
@@ -680,7 +677,7 @@ function M.issues(pr, target, me)
     issues[#issues + 1] = { kind = "conflict", pr = target, id = "conflict:" .. pr.base_oid }
   end
   for _, c in ipairs(pr.failing) do
-    if CHECK_FAILURES[c.result] then
+    if CHECKS_FAILED[c.result] then
       issues[#issues + 1] = { kind = "check", pr = target, id = "check:" .. c.name, name = c.name, url = c.url }
     end
   end
