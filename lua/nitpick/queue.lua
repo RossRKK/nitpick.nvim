@@ -275,6 +275,9 @@ local lower = string.lower
 -- Review tiers, most pressing first: keeping a conversation moving beats starting one.
 local BACK_TO_YOU, NEEDS_YOU, YOUR_TEAM, WAITING = 1, 2, 3, 4
 M.INBOX_TIER = { BACK_TO_YOU = BACK_TO_YOU, NEEDS_YOU = NEEDS_YOU, YOUR_TEAM = YOUR_TEAM, WAITING = WAITING }
+-- Outbox tiers, most pressing first, as OUTBOX_TIERS labels them; the last waits on reviewers.
+local TO_FIX, TO_MERGE, TO_FINISH, QUEUED, ON_REVIEWERS = 1, 2, 3, 4, 5
+M.OUTBOX_TIER = { TO_FIX = TO_FIX, TO_MERGE = TO_MERGE, TO_FINISH = TO_FINISH, QUEUED = QUEUED, WAITING = ON_REVIEWERS }
 
 local whose_turn -- defined below its caller
 
@@ -489,7 +492,6 @@ end
 
 -- A rollup state, or a check's result, that faults the code; a cancelled, timed-out or blocked run says nothing about it.
 local CHECKS_FAILED = { FAILURE = true, ERROR = true }
-local TO_FIX = 1
 local CHECKS_PENDING = { PENDING = true, EXPECTED = true }
 
 --- What's holding up one of my own PRs. Unlike classify_inbox(), never nil: every
@@ -572,7 +574,7 @@ function M.classify_outbox(pr, ctx)
   -- A draft is unfinished whatever else is wrong with it: that's said too,
   -- but it's not a fix to a PR that's meant to be done.
   if pr.draft then
-    return verdict(3, vim.list_extend(finish, fix))
+    return verdict(TO_FINISH, vim.list_extend(finish, fix))
   end
   if #fix > 0 then
     return verdict(TO_FIX, vim.list_extend(fix, finish))
@@ -582,13 +584,13 @@ function M.classify_outbox(pr, ctx)
     local at = pr.queue.position and ("#%d in the merge queue"):format(pr.queue.position)
       or "in the merge queue"
     local state = pr.queue.state and (pr.queue.state:lower():gsub("_", " "))
-    return verdict(4, { at, state })
+    return verdict(QUEUED, { at, state })
   end
   if pr.auto_merge then
-    return verdict(4, { "auto-merge on" })
+    return verdict(QUEUED, { "auto-merge on" })
   end
   if #finish > 0 then
-    return verdict(3, finish)
+    return verdict(TO_FINISH, finish)
   end
 
   local awaiting = M.awaiting_owners(pr, ctx, approvers)
@@ -600,10 +602,10 @@ function M.classify_outbox(pr, ctx)
 
   local below = M.below(pr, ctx)
   if #below > 0 then
-    return verdict(5, { status, "stacked on " .. table.concat(below, ", ") })
+    return verdict(ON_REVIEWERS, { status, "stacked on " .. table.concat(below, ", ") })
   end
   if not approved then
-    return verdict(5, { status })
+    return verdict(ON_REVIEWERS, { status })
   end
   local extra = {}
   if CHECKS_PENDING[pr.checks or ""] then
@@ -612,7 +614,7 @@ function M.classify_outbox(pr, ctx)
   if pr.merge_state == "BEHIND" then
     extra[#extra + 1] = "behind " .. pr.base
   end
-  return verdict(2, vim.list_extend({ status }, extra))
+  return verdict(TO_MERGE, vim.list_extend({ status }, extra))
 end
 
 --- Is `thread` a question for me: open, on code that's still there, and
@@ -1661,11 +1663,11 @@ local INBOX_TIERS = {
   [WAITING] = { label = "waiting", hl = "NonText" },
 }
 local OUTBOX_TIERS = {
-  { label = "to fix", hl = "DiagnosticError" },
-  { label = "to merge", hl = "Added" },
-  { label = "to finish", hl = "DiagnosticWarn" },
-  { label = "queued", hl = "Special" },
-  { label = "waiting", hl = "Comment" },
+  [TO_FIX] = { label = "to fix", hl = "DiagnosticError" },
+  [TO_MERGE] = { label = "to merge", hl = "Added" },
+  [TO_FINISH] = { label = "to finish", hl = "DiagnosticWarn" },
+  [QUEUED] = { label = "queued", hl = "Special" },
+  [ON_REVIEWERS] = { label = "waiting", hl = "Comment" },
 }
 M.INBOX_TIERS, M.OUTBOX_TIERS = INBOX_TIERS, OUTBOX_TIERS
 
