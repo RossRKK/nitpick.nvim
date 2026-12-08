@@ -23,7 +23,7 @@ local M = {}
 
 ---@alias nitpick.resolver.Issue
 ---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
----| { kind: "thread", pr: nitpick.resolver.PR, id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
+---| { kind: "thread", pr: nitpick.resolver.PR, id: string, thread_id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
 ---| { kind: "conflict", pr: nitpick.resolver.PR, id: string } id: conflict:<base tip oid>, so the base moving on is a new issue
 ---| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } id: restack:<base_oid>; base_oid: the base's tip to rebase onto; old_base_oid: when the PR below merged, its newest commit this PR still carries (rebase --onto base_oid old_base_oid)
 
@@ -68,8 +68,6 @@ local M = {}
 ---@field observe fun(repo: { owner: string, name: string }, prs: { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }[])
 ---@field marks fun(pr: nitpick.resolver.PR): nitpick.watch.Mark[]
 ---@field set_resolver fun(resolver: nitpick.resolver.Resolver) for the issues not yet handed over
-
-local THREAD_PREFIX = "thread:"
 
 local key_of, repo_prefix, settle, came_back -- defined below their callers
 
@@ -296,12 +294,11 @@ function settle(issue, resolution, github)
     if resolution.sha == head then
       return failed("the resolver fixed a thread, but nothing was pushed")
     end
-    local thread_id = issue.id:sub(#THREAD_PREFIX + 1)
-    local ok, err = github.reply(thread_id, resolution.reply)
+    local ok, err = github.reply(issue.thread_id, resolution.reply)
     if not ok then
       return failed("pushed " .. resolution.sha .. ", but replying on the thread failed: " .. tostring(err))
     end
-    ok, err = github.resolve_thread(thread_id)
+    ok, err = github.resolve_thread(issue.thread_id)
     if not ok then
       return failed("pushed " .. resolution.sha .. " and replied, but resolving the thread failed: " .. tostring(err))
     end
@@ -321,7 +318,5 @@ end
 function repo_prefix(repo)
   return ("%s/%s#"):format(repo.owner:lower(), repo.name:lower())
 end
-
-M.THREAD_PREFIX = THREAD_PREFIX
 
 return M

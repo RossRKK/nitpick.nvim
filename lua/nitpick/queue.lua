@@ -689,7 +689,8 @@ function M.issues(pr, target, me)
       issues[#issues + 1] = {
         kind = "thread",
         pr = target,
-        id = watch.THREAD_PREFIX .. t.id,
+        id = "thread:" .. t.id,
+        thread_id = t.id,
         path = t.path,
         line = t.line,
         comments = vim.tbl_map(function(c)

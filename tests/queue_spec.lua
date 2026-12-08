@@ -1103,6 +1103,7 @@ describe("queue.issues", function()
         kind = "thread",
         pr = target,
         id = "thread:PRRT_1",
+        thread_id = "PRRT_1",
         path = "a.lua",
         line = 3,
         comments = said("me", "pat"),

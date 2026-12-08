@@ -27,8 +27,9 @@ local function check(p, name)
   return { kind = "check", pr = p, id = "check:" .. name, name = name }
 end
 
+--- A thread issue whose GitHub node id is `id`, its issue id not naming it, so nothing can lean on that.
 local function thread(p, id)
-  return { kind = "thread", pr = p, id = "thread:" .. id, comments = { { author = "pat", body = "typo" } } }
+  return { kind = "thread", pr = p, id = "thread:" .. id, thread_id = id .. "-node", comments = { { author = "pat", body = "typo" } } }
 end
 
 --- An in-memory store, its saves countable.
@@ -277,13 +278,13 @@ describe("watch", function()
 
     it("gets the resolver's reply posted on it, then is resolved", function()
       local h, st = fix_thread({}, { kind = "fixed", sha = "F1", reply = "Fixed the typo." })
-      assert.same({ { "reply", "PRRT_1", "Fixed the typo." }, { "resolve", "PRRT_1" } }, h.github)
+      assert.same({ { "reply", "PRRT_1-node", "Fixed the typo." }, { "resolve", "PRRT_1-node" } }, h.github)
       assert.same({ state = "fixed", head_oid = "H1", sha = "F1" }, st)
     end)
 
     it("fails when the reply can't be posted, leaving the thread open", function()
       local h, st = fix_thread({ reply_err = "403" }, { kind = "fixed", sha = "F1", reply = "Fixed." })
-      assert.same({ { "reply", "PRRT_1", "Fixed." } }, h.github)
+      assert.same({ { "reply", "PRRT_1-node", "Fixed." } }, h.github)
       assert.equals("failed", st.state)
       assert.equals("pushed F1, but replying on the thread failed: 403", st.error)
     end)
