@@ -67,6 +67,7 @@ local M = {}
 ---@class nitpick.watch.Watcher
 ---@field observe fun(repo: { owner: string, name: string }, prs: { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }[])
 ---@field marks fun(pr: nitpick.resolver.PR): nitpick.watch.Mark[]
+---@field set_resolver fun(resolver: nitpick.resolver.Resolver) for the issues not yet handed over
 
 local THREAD_PREFIX = "thread:"
 
@@ -77,6 +78,7 @@ local key_of, repo_prefix, settle, came_back -- defined below their callers
 ---@param deps { resolver: nitpick.resolver.Resolver, store: nitpick.watch.Store, github: nitpick.watch.GitHub, on_change: fun(dir: string) }
 ---@return nitpick.watch.Watcher
 function M.new(deps)
+  local resolver = deps.resolver
   local all = deps.store.load()
   -- A run nvim exited during will never call back.
   for _, rec in pairs(all) do
@@ -137,7 +139,7 @@ function M.new(deps)
     rec.issues[issue.id] = { state = "resolving", head_oid = issue.pr.head_oid }
     deps.store.save(all)
     local called = false
-    local ok, err = pcall(deps.resolver, issue, function(resolution)
+    local ok, err = pcall(resolver, issue, function(resolution)
       if not called then
         called = true
         finish(key, issue, resolution)
@@ -222,6 +224,10 @@ function M.new(deps)
     for _, it in ipairs(prs) do
       pump(key_of(it.pr))
     end
+  end
+
+  function W.set_resolver(r)
+    resolver = r
   end
 
   function W.marks(pr)

@@ -54,6 +54,8 @@ local epoch = pr_api.epoch
 local annotate ---@type fun(dir: string, prs: nitpick.queue.PR[])?
 -- setup()'s resolver, watching the outbox; none without one.
 local watcher ---@type nitpick.watch.Watcher?
+-- Every watcher made, by its file: two on one file would each run its issues.
+local watchers = {} ---@type table<string, nitpick.watch.Watcher>
 local main_root, mark -- defined below their callers
 
 -- ---------------------------------------------------------------------------
@@ -1883,8 +1885,10 @@ end
 function M.setup(opts)
   opts = opts or {}
   annotate = opts.annotate
-  watcher = opts.resolver
-      and watch.new({
+  watcher = nil
+  if opts.resolver then
+    watchers[M.WATCH_FILE] = watchers[M.WATCH_FILE]
+      or watch.new({
         resolver = opts.resolver,
         store = require("nitpick.watch_store").new(M.WATCH_FILE),
         github = {
@@ -1895,7 +1899,9 @@ function M.setup(opts)
         },
         on_change = refetch,
       })
-    or nil
+    watcher = watchers[M.WATCH_FILE]
+    watcher.set_resolver(opts.resolver)
+  end
   if timer then
     return
   end

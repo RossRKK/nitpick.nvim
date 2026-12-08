@@ -1248,6 +1248,27 @@ describe("queue.watch_outbox", function()
     assert.same({ 1, "r7" }, { items[1].verdict.tier, items[1].verdict.reason }, "already to fix: said once")
   end)
 
+  it("keeps one watcher across setups, the next issue going to the latest resolver", function()
+    rq.setup({ resolver = resolver })
+    local items = outbox()
+    items[2].pr.threads = {}
+    rq.watch_outbox(items, CTX)
+    local later = {}
+    rq.setup({
+      resolver = function(issue)
+        later[#later + 1] = issue.id
+      end,
+    })
+    items = outbox()
+    items[2].pr.threads = {}
+    items[1].pr.failing[2] = { name = "test", result = "FAILURE" }
+    rq.watch_outbox(items, CTX)
+    assert.equals("resolving", items[1].watch.marks[1].status.state, "the first resolver's run isn't taken for an exit")
+    assert.same({}, later, "one run per PR still holds")
+    calls[1].done({ kind = "reported", report = "r" })
+    assert.same({ "check:test" }, later)
+  end)
+
   it("refetches after a fetch in flight when a resolution lands, which began before it", function()
     local refreshed = {}
     rq.fetching = function()
