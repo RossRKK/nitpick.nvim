@@ -884,6 +884,15 @@ describe("queue.from_node (the outbox)", function()
   end
 end)
 
+describe("queue.outbox_fields", function()
+  it("asks for thread comments' bodies only for a resolver", function()
+    local with = rq.outbox_fields(true):match("comments%(last: 50%) {[^}]*}[^}]*}")
+    local without = rq.outbox_fields(false):match("comments%(last: 50%) {[^}]*}[^}]*}")
+    assert.truthy(with:find("body", 1, true))
+    assert.falsy(without:find("body", 1, true))
+  end)
+end)
+
 describe("queue.counts_of", function()
   it("counts each list by its own tiers", function()
     local entry = {

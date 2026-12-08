@@ -227,7 +227,7 @@ end
 ---@field changes { path: string, additions: integer, deletions: integer }[]
 ---@field size any? set by setup()'s annotate, for the PRs that make the list
 ---@field reviewed_by_me boolean? found via `reviewed-by:@me`
---- The rest only for my own PRs (OUTBOX_FIELDS):
+--- The rest only for my own PRs (outbox_fields()):
 ---@field checks string? statusCheckRollup state, merge gates left out: SUCCESS | FAILURE | ERROR | PENDING | EXPECTED
 ---@field failing nitpick.queue.FailedCheck[] the failing checks, merge gates left out
 ---@field threads nitpick.queue.Thread[] review threads
@@ -1108,7 +1108,7 @@ local OUTBOX_FIELDS = [[
     nodes { ... on BaseRefChangedEvent { previousRefName currentRefName } }
   }
   reviewThreads(first: 100) {
-    nodes { id isResolved isOutdated path line comments(last: 50) { nodes { author { login } body } } }
+    nodes { id isResolved isOutdated path line comments(last: 50) { nodes { author { login } %s } } }
   }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { %s } } } } }
 ]]
@@ -1119,7 +1119,13 @@ local CONTEXTS = [[
     ... on StatusContext { context state targetUrl }
   }
 ]]
-OUTBOX_FIELDS = OUTBOX_FIELDS:format(CONTEXTS)
+
+--- The outbox's fields; thread comments' bodies only for a resolver, the rest only counting who spoke.
+---@param with_bodies boolean
+---@return string
+function M.outbox_fields(with_bodies)
+  return OUTBOX_FIELDS:format(with_bodies and "body" or "", CONTEXTS)
+end
 
 -- Numbers only: the per-PR fields (files above all) make a search page slow,
 -- and search pages can only be walked one after another. Details are then
@@ -1235,7 +1241,7 @@ end
 --- Full PR nodes for some numbers, in one request, files fully paginated.
 ---@param repo { owner: string, name: string }
 ---@param numbers integer[]
----@param extra? string more fields (OUTBOX_FIELDS)
+---@param extra? string more fields (outbox_fields())
 ---@return table[] nodes
 local function details(repo, numbers, extra)
   local fields = {}
@@ -1549,7 +1555,7 @@ function M.fetch(dir)
       return all_details(repo, numbers)
     end,
     function()
-      return all_details(repo, authored, OUTBOX_FIELDS)
+      return all_details(repo, authored, M.outbox_fields(watcher ~= nil))
     end,
   })
   local prs, my_prs = {}, {}
