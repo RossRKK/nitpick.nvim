@@ -32,6 +32,18 @@ local function thread(p, id)
   return { kind = "thread", pr = p, id = "thread:" .. id, thread_id = id .. "-node", comments = { { author = "pat", body = "typo" } } }
 end
 
+--- A top-level comment issue, `updated_at` its last edit.
+local function comment(p, id, updated_at)
+  return {
+    kind = "comment",
+    pr = p,
+    id = ("comment:%d:%s"):format(id, updated_at),
+    comment_id = id,
+    subject_id = "PR_" .. p.number,
+    comments = { { author = "claude", body = "- [ ] stale doc" } },
+  }
+end
+
 --- An in-memory store; kept() is its last save.
 local function memory_store(initial)
   local kept = vim.deepcopy(initial or {})
@@ -70,6 +82,10 @@ local function harness(opts)
       resolve_thread = function(id)
         h.github[#h.github + 1] = { "resolve", id }
         return opts.resolve_err == nil, opts.resolve_err
+      end,
+      comment = function(subject_id, body)
+        h.github[#h.github + 1] = { "comment", subject_id, body }
+        return opts.comment_err == nil, opts.comment_err
       end,
     },
     on_change = function(dir)
@@ -391,6 +407,16 @@ describe("watch", function()
       assert.equals(2, #h.calls)
     end)
 
+    it("holds for a comment on a new head too, until the comment is edited", function()
+      local p = pr(7, "H1")
+      local h = judged(p, comment(p, 42, "T1"))
+      local later = pr(7, "H2")
+      h.observe({ pr = later, issues = { comment(later, 42, "T1") } })
+      assert.equals(1, #h.calls)
+      h.observe({ pr = later, issues = { comment(later, 42, "T2") } })
+      assert.same({ "comment:42:T1", "comment:42:T2" }, h.handed())
+    end)
+
     it("leaves a thread alone on GitHub, neither replied to nor resolved", function()
       local p = pr(7, "H1")
       local h = judged(p, thread(p, "PRRT_1"))
@@ -447,6 +473,34 @@ describe("watch", function()
       local h, st = fix_thread({}, { kind = "fixed", sha = "F1" })
       assert.same({}, h.github)
       assert.equals("the resolver fixed a thread without a reply to post on it", st.error)
+    end)
+  end)
+
+  describe("a fixed comment", function()
+    local function fix_comment(opts, resolution)
+      local h = harness(opts)
+      local p = pr(7)
+      h.observe({ pr = p, issues = { comment(p, 42, "T1") } })
+      h.calls[1].done(resolution)
+      return h, h.watcher.marks(p)[1].status
+    end
+
+    it("gets the resolver's reply posted on the PR, marked as answering it", function()
+      local h, st = fix_comment({}, { kind = "fixed", sha = "F1", reply = "Fixed the doc." })
+      assert.same({ { "comment", "PR_7", "Fixed the doc.\n\n<!-- nitpick:answers 42 -->" } }, h.github)
+      assert.same({ 42 }, watch.answered(h.github[1][3]))
+      assert.same({ state = "fixed", head_oid = "H1", sha = "F1" }, st)
+    end)
+
+    it("fails when the answer can't be posted", function()
+      local _, st = fix_comment({ comment_err = "403" }, { kind = "fixed", sha = "F1", reply = "Fixed." })
+      assert.equals("pushed F1, but answering the comment failed: 403", st.error)
+    end)
+
+    it("fails without a reply, posting nothing", function()
+      local h, st = fix_comment({}, { kind = "fixed", sha = "F1" })
+      assert.same({}, h.github)
+      assert.equals("the resolver fixed a comment without a reply to post on it", st.error)
     end)
   end)
 

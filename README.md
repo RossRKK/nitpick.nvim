@@ -153,17 +153,27 @@ finds, per PR:
 | `conflict` | `conflict:<base tip oid>` | GitHub reports it as conflicting                                     |
 | `check`    | `check:<name>`           | a check failed on the head (not cancelled, timed out or running)      |
 | `thread`   | `thread:<thread id>`     | an unresolved thread on current code where someone else has the last word (`thread_id`, `path`, `line`, `comments`) |
+| `comment`  | `comment:<databaseId>:<updatedAt>` | a top-level comment someone else wrote, not hidden, that no comment of yours answers (`comment_id`, `subject_id`, the PR's node id, and `comments`: it, then the ones after it) |
 
 Each issue carries `pr` (owner, repo, number, head and base refs, the head it
 was seen on, whether it is stacked, and the repo's main worktree root).
-`done` takes `{ kind = "fixed", sha, reply? }` (a thread needs `reply`, which
-nitpick posts on it before resolving it), `{ kind = "reported", report }` or
+`done` takes `{ kind = "fixed", sha, reply? }` (a thread or comment needs
+`reply`: nitpick posts it on a thread before resolving it, and on the PR for a
+comment), `{ kind = "reported", report }` or
 `{ kind = "failed", error }` or `{ kind = "no_action", reason }`, exactly once;
 the types are in `lua/nitpick/watch.lua`. `no_action` is for an issue nothing
 should change, such as a broken review bot or a stale conflict: it stops the
 issue putting the PR in to fix, isn't reported or handed off, and holds for the
 head it was judged on; on a new head the issue goes to the resolver again, not
 counted as an attempt. A thread judged so is neither replied to nor resolved.
+A comment judged so holds until it's edited, as a new head doesn't change what
+it says: so a bot's status comment or Mergify's queue box costs one run.
+
+Top-level comments have no threads or resolved state, so a comment of yours
+answers one by ending with `<!-- nitpick:answers <databaseId> -->`
+(`watch.answering(id)`), hidden when rendered. nitpick ends a fixed comment's
+reply with it; a person or agent answering one by hand adds it to clear the
+comment.
 
 One issue per PR runs at a time, the rest queued. Each issue goes detected,
 resolving, then fixed, reported or failed, kept in

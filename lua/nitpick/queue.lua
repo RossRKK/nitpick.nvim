@@ -240,6 +240,15 @@ end
 ---@field retargeted_from string? the base branch it had before its last change of base
 ---@field base_oid string? the base branch's tip; none once the branch is deleted
 ---@field restack nitpick.queue.Restack? the outbox with a resolver only: it needs rebasing onto its base
+---@field node_id string? GraphQL node id, which a top-level comment is posted on
+---@field conversation nitpick.queue.TopComment[] the outbox with a resolver only: the top-level comments
+
+---@class nitpick.queue.TopComment a top-level comment on a PR, not on its code
+---@field id integer databaseId, which an answer's marker names (watch.answering)
+---@field updated_at string ISO time of its last edit
+---@field author string? none once their account is deleted
+---@field body string
+---@field hidden boolean minimized on GitHub
 
 ---@class nitpick.queue.Restack a PR its base has moved on from under
 ---@field base_oid string the base branch's tip, which the PR's head doesn't contain
@@ -657,6 +666,8 @@ function M.below(pr, ctx)
   return out
 end
 
+local said, answered_comments -- defined below their caller
+
 -- Each issue's id, from what it is about: stable while it's the same issue.
 local ISSUE_ID = {
   restack = function(base_oid)
@@ -670,6 +681,9 @@ local ISSUE_ID = {
   end,
   thread = function(thread_id)
     return "thread:" .. thread_id
+  end,
+  comment = function(comment_id, updated_at)
+    return ("comment:%d:%s"):format(comment_id, updated_at)
   end,
 }
 
@@ -707,13 +721,48 @@ function M.issues(pr, target, me)
         thread_id = t.id,
         path = t.path,
         line = t.line,
-        comments = vim.tbl_map(function(c)
-          return { author = c.author or "ghost", body = c.body } -- GitHub's name for a deleted account
-        end, t.comments),
+        comments = vim.tbl_map(said, t.comments),
+      }
+    end
+  end
+  local answered = answered_comments(pr.conversation, lower(me))
+  for i, c in ipairs(pr.conversation) do
+    if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered[c.id] then
+      issues[#issues + 1] = {
+        kind = "comment",
+        pr = target,
+        id = ISSUE_ID.comment(c.id, c.updated_at),
+        comment_id = c.id,
+        subject_id = pr.node_id,
+        -- What came after it, as it may already have been dealt with.
+        comments = vim.tbl_map(said, vim.list_slice(pr.conversation, i)),
       }
     end
   end
   return issues
+end
+
+--- A comment as a resolver reads it.
+---@param c { author: string?, body: string }
+---@return { author: string, body: string }
+function said(c)
+  return { author = c.author or "ghost", body = c.body } -- GitHub's name for a deleted account
+end
+
+--- The ids of the top-level comments one of mine answers, by its marker.
+---@param conversation nitpick.queue.TopComment[]
+---@param me string lowercased
+---@return table<integer, true>
+function answered_comments(conversation, me)
+  local out = {}
+  for _, c in ipairs(conversation) do
+    if c.author and lower(c.author) == me then
+      for _, id in ipairs(watch.answered(c.body)) do
+        out[id] = true
+      end
+    end
+  end
+  return out
 end
 
 --- A PR merely targeting another branch (a release branch, say) has nothing below it to restack onto.
@@ -964,6 +1013,8 @@ function M.from_node(node, reviewed_by_me, repo)
     failing = {},
     pending_checks = 0,
     threads = {},
+    node_id = str(node.id),
+    conversation = {},
     mergeable = str(node.mergeable),
     merge_state = str(node.mergeStateStatus),
     base_oid = type(node.baseRef) == "table" and type(node.baseRef.target) == "table" and str(node.baseRef.target.oid) or nil,
@@ -1009,6 +1060,17 @@ function M.from_node(node, reviewed_by_me, repo)
       line = tonumber(t.line),
       comments = comments,
     })
+  end
+  for _, c in ipairs(nodes(node.conversation)) do
+    if type(c.databaseId) == "number" and str(c.updatedAt) then
+      table.insert(pr.conversation, {
+        id = c.databaseId,
+        updated_at = c.updatedAt,
+        author = type(c.author) == "table" and str(c.author.login) or nil,
+        body = str(c.body) or "",
+        hidden = c.isMinimized == true,
+      })
+    end
   end
   local head = nodes(node.commits)[1]
   local rollup = head and type(head.commit) == "table" and head.commit.statusCheckRollup
@@ -1153,6 +1215,12 @@ local OUTBOX_FIELDS = [[
     nodes { id isResolved isOutdated path line comments(last: 50) { nodes { author { login } %s } } }
   }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { %s } } } } }
+  %s
+]]
+-- The top-level comments, each one an issue for a resolver.
+local CONVERSATION = [[
+  id
+  conversation: comments(last: 50) { nodes { databaseId updatedAt isMinimized author { login } body } }
 ]]
 local CONTEXTS = [[
   pageInfo { hasNextPage endCursor }
@@ -1162,11 +1230,11 @@ local CONTEXTS = [[
   }
 ]]
 
---- Thread comments' bodies only for a resolver: without one the outbox only counts who spoke.
+--- What people said only for a resolver: without one the outbox only counts who spoke in threads.
 ---@param with_bodies boolean
 ---@return string
 function M.outbox_fields(with_bodies)
-  return OUTBOX_FIELDS:format(with_bodies and "body" or "", CONTEXTS)
+  return OUTBOX_FIELDS:format(with_bodies and "body" or "", CONTEXTS, with_bodies and CONVERSATION or "")
 end
 
 -- Numbers only: the per-PR fields (files above all) make a search page slow,
@@ -1939,6 +2007,9 @@ function M.setup(opts)
             return pr_api.write_comment("reply", thread_id, body)
           end,
           resolve_thread = pr_api.resolve_thread,
+          comment = function(subject_id, body)
+            return pr_api.write_comment("new", subject_id, body)
+          end,
         },
         on_change = refetch,
       })

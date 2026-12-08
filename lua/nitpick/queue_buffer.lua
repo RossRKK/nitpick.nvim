@@ -323,6 +323,8 @@ local function issue_label(mark)
     return "check " .. issue.name
   elseif issue.kind == "thread" then
     return issue.path and ("thread on %s%s"):format(issue.path, issue.line and (":" .. issue.line) or "") or "thread"
+  elseif issue.kind == "comment" then
+    return "comment by " .. issue.comments[1].author
   elseif issue.kind == "conflict" then
     return "merge conflicts"
   end

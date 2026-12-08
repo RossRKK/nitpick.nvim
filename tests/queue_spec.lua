@@ -901,7 +901,33 @@ describe("queue.from_node (the outbox)", function()
   end
 end)
 
+describe("queue.from_node's conversation", function()
+  it("reads the top-level comments and the PR's node id, dropping one without an id or edit time", function()
+    local p = rq.from_node({
+      number = 7,
+      id = "PR_7",
+      conversation = {
+        nodes = {
+          { databaseId = 2, updatedAt = "2026-12-08T15:03:54Z", isMinimized = false, author = { login = "claude" }, body = "- [ ] nit" },
+          { databaseId = 3, updatedAt = "2026-12-08T15:04:00Z", isMinimized = true, author = nil, body = "spam" },
+          { updatedAt = "2026-12-08T15:05:00Z", author = { login = "pat" }, body = "no id" },
+        },
+      },
+    }, false)
+    assert.equals("PR_7", p.node_id)
+    assert.same({
+      { id = 2, updated_at = "2026-12-08T15:03:54Z", author = "claude", body = "- [ ] nit", hidden = false },
+      { id = 3, updated_at = "2026-12-08T15:04:00Z", body = "spam", hidden = true },
+    }, p.conversation)
+  end)
+end)
+
 describe("queue.outbox_fields", function()
+  it("asks for the top-level comments only for a resolver", function()
+    assert.truthy(rq.outbox_fields(true):find("conversation: comments", 1, true))
+    assert.falsy(rq.outbox_fields(false):find("conversation: comments", 1, true))
+  end)
+
   it("asks for thread comments' bodies only for a resolver", function()
     local with = rq.outbox_fields(true):match("comments%(last: 50%) {[^}]*}[^}]*}")
     local without = rq.outbox_fields(false):match("comments%(last: 50%) {[^}]*}[^}]*}")
@@ -1067,7 +1093,7 @@ describe("queue.issues", function()
   local target = { owner = "O", repo = "r", number = 7, head_oid = "H1" }
 
   local function outbox_pr(over)
-    return vim.tbl_extend("force", { number = 7, failing = {}, threads = {} }, over)
+    return vim.tbl_extend("force", { number = 7, failing = {}, threads = {}, conversation = {}, node_id = "PR_7" }, over)
   end
 
   local function comments_by(...)
@@ -1154,6 +1180,60 @@ describe("queue.issues", function()
     assert.same({ { author = "ghost", body = "?" }, { author = "pat", body = "!" } }, issues[1].comments)
   end)
 
+  describe("top-level comments", function()
+    local function top(id, author, body, over)
+      return vim.tbl_extend("force", { id = id, updated_at = "T" .. id, author = author, body = body, hidden = false }, over or {})
+    end
+
+    it("finds each someone else wrote, with what came after it, its id changing when it's edited", function()
+      local conversation = { top(1, "me", "ready for review"), top(2, "claude-bot", "- [ ] stale doc"), top(3, "pat", "+1") }
+      local issues = rq.issues(outbox_pr({ conversation = conversation }), target, "Me")
+      assert.same({
+        {
+          kind = "comment",
+          pr = target,
+          id = "comment:2:T2",
+          comment_id = 2,
+          subject_id = "PR_7",
+          comments = { { author = "claude-bot", body = "- [ ] stale doc" }, { author = "pat", body = "+1" } },
+        },
+        {
+          kind = "comment",
+          pr = target,
+          id = "comment:3:T3",
+          comment_id = 3,
+          subject_id = "PR_7",
+          comments = { { author = "pat", body = "+1" } },
+        },
+      }, issues)
+      conversation[2].updated_at = "T9"
+      assert.equals("comment:2:T9", rq.issues(outbox_pr({ conversation = conversation }), target, "Me")[1].id)
+    end)
+
+    it("skips one my own comment answers by its marker, but not for someone else's marker", function()
+      local issues = rq.issues(
+        outbox_pr({
+          conversation = {
+            top(2, "claude-bot", "nit"),
+            top(3, "pat", "nit too"),
+            top(4, "ME", "Fixed.\n\n" .. require("nitpick.watch").answering(2)),
+            top(5, "mallory", require("nitpick.watch").answering(3)),
+          },
+        }),
+        target,
+        "Me"
+      )
+      assert.same({ "comment:3:T3", "comment:5:T5" }, vim.tbl_map(function(i)
+        return i.id
+      end, issues))
+    end)
+
+    it("skips one hidden on GitHub, or from a deleted account", function()
+      local conversation = { top(2, "pat", "spam", { hidden = true }), top(3, nil, "?") }
+      assert.same({}, rq.issues(outbox_pr({ conversation = conversation }), target, "Me"))
+    end)
+  end)
+
   it("puts the issues that change the whole PR first", function()
     local issues = rq.issues(
       outbox_pr({
@@ -1234,6 +1314,7 @@ describe("queue.watch_outbox", function()
           base = "main",
           failing = {},
           threads = {},
+          conversation = {},
         }, over),
         verdict = { tier = tier, reason = "r" .. number },
       }

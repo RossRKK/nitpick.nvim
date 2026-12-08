@@ -15,11 +15,12 @@ local M = {}
 ---@alias nitpick.resolver.Issue
 ---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
 ---| { kind: "thread", pr: nitpick.resolver.PR, id: string, thread_id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
+---| { kind: "comment", pr: nitpick.resolver.PR, id: string, comment_id: integer, subject_id: string, comments: { author: string, body: string }[] } a top-level comment, then those after it; id: comment:<comment_id>:<updatedAt>, so an edit is a new issue; subject_id: the PR's node id, which the answer is posted on
 ---| { kind: "conflict", pr: nitpick.resolver.PR, id: string } id: conflict:<base tip oid>, so the base moving on is a new issue
 ---| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } id: restack:<base_oid>; old_base_oid: for rebase --onto base_oid old_base_oid
 
 ---@alias nitpick.resolver.Resolution
----| { kind: "fixed", sha: string, reply: string? } pushed; reply is required for a thread
+---| { kind: "fixed", sha: string, reply: string? } pushed; reply is required for a thread or a comment
 ---| { kind: "reported", report: string } not trivial: a report for the next agent
 ---| { kind: "failed", error: string } the resolver itself broke
 ---| { kind: "no_action", reason: string } nothing to change (a faulty bot, a stale conflict): clears it for this head
@@ -38,7 +39,7 @@ local M = {}
 ---| { state: "fixed", head_oid: string, sha: string } head_oid is the head it was fixed from
 ---| { state: "reported", head_oid: string, report: string }
 ---| { state: "failed", head_oid: string, error: string }
----| { state: "no_action", head_oid: string, reason: string } holds for head_oid only
+---| { state: "no_action", head_oid: string, reason: string } holds for head_oid only, but a comment's for as long as it's unedited
 
 ---@class nitpick.watch.PrRecord what is kept of one PR
 ---@field attempted table<string, true> the issue ids the resolver has been given
@@ -48,9 +49,10 @@ local M = {}
 ---@field load fun(): table<string, nitpick.watch.PrRecord> by watch key
 ---@field save fun(all: table<string, nitpick.watch.PrRecord>)
 
----@class nitpick.watch.GitHub the calls a fixed thread needs, run inside a coroutine
+---@class nitpick.watch.GitHub the calls a fixed thread or comment needs, run inside a coroutine
 ---@field reply fun(thread_id: string, body: string): boolean, string?
 ---@field resolve_thread fun(thread_id: string): boolean, string?
+---@field comment fun(subject_id: string, body: string): boolean, string? a new top-level comment on the PR
 
 ---@class nitpick.watch.Mark one issue on a PR, as the outbox shows it
 ---@field id string
@@ -67,7 +69,7 @@ local M = {}
 --- True while none of the PR's issues should be handed to the resolver.
 ---@alias nitpick.resolver.Hold fun(pr: nitpick.resolver.PR): boolean
 
-local key_of, repo_prefix, settle_on_github, came_back -- defined below their callers
+local key_of, repo_prefix, settle_on_github, came_back, judged_for -- defined below their callers
 
 --- `on_change(dir)` is called whenever a resolution lands.
 ---@param deps { resolver: nitpick.resolver.Resolver, hold: nitpick.resolver.Hold?, store: nitpick.watch.Store, github: nitpick.watch.GitHub, on_change: fun(dir: string) }
@@ -215,7 +217,7 @@ function M.new(deps)
             or { state = "detected", head_oid = head }
         elseif st.state == "detected" then
           st.head_oid = head
-        elseif st.state == "no_action" and st.head_oid ~= head then
+        elseif st.state == "no_action" and not judged_for(issue, st, head) then
           st = { state = "detected", head_oid = head }
         elseif st.state == "fixed" and came_back(st, head) then
           st = {
@@ -297,7 +299,36 @@ function came_back(fixed, head)
   return head ~= fixed.head_oid or head == fixed.sha
 end
 
---- A fixed thread is only fixed once its reply is posted and it's resolved.
+--- Whether a no-action judgment still stands. A comment's id changes when it's edited, and a new head doesn't change what
+--- it says; anything else was judged on the code at a head.
+---@param issue nitpick.resolver.Issue
+---@param judged { head_oid: string }
+---@param head string
+---@return boolean
+function judged_for(issue, judged, head)
+  return issue.kind == "comment" or judged.head_oid == head
+end
+
+--- The line a top-level answer to comment `comment_id` ends with: top-level comments have no threads, so this is
+--- what ties the answer to what it answers. Hidden when rendered.
+---@param comment_id integer the comment's databaseId
+---@return string
+function M.answering(comment_id)
+  return ("<!-- nitpick:answers %d -->"):format(comment_id)
+end
+
+--- The comments a body answers, by the markers answering() puts in it.
+---@param body string
+---@return integer[]
+function M.answered(body)
+  local out = {}
+  for id in body:gmatch("<!%-%- nitpick:answers (%d+) %-%->") do
+    out[#out + 1] = tonumber(id)
+  end
+  return out
+end
+
+--- A fixed thread is only fixed once its reply is posted and it's resolved, a fixed comment once its answer is posted.
 ---@param issue nitpick.resolver.Issue
 ---@param resolution nitpick.resolver.Resolution
 ---@param github nitpick.watch.GitHub
@@ -326,10 +357,15 @@ function settle_on_github(issue, resolution, github)
   if resolution.sha == head then
     return failed("the resolver called it fixed, but nothing was pushed")
   end
-  if issue.kind == "thread" then
-    if type(resolution.reply) ~= "string" or resolution.reply == "" then
-      return failed("the resolver fixed a thread without a reply to post on it")
+  if (issue.kind == "thread" or issue.kind == "comment") and (type(resolution.reply) ~= "string" or resolution.reply == "") then
+    return failed(("the resolver fixed a %s without a reply to post on it"):format(issue.kind))
+  end
+  if issue.kind == "comment" then
+    local ok, err = github.comment(issue.subject_id, resolution.reply .. "\n\n" .. M.answering(issue.comment_id))
+    if not ok then
+      return failed("pushed " .. resolution.sha .. ", but answering the comment failed: " .. tostring(err))
     end
+  elseif issue.kind == "thread" then
     local ok, err = github.reply(issue.thread_id, resolution.reply)
     if not ok then
       return failed("pushed " .. resolution.sha .. ", but replying on the thread failed: " .. tostring(err))
