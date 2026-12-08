@@ -666,7 +666,7 @@ describe("queue.classify_outbox", function()
         reviews = approved,
         threads = {
           { id = "T", resolved = false, outdated = false, comments = { { author = "Me", body = "" } } },
-          { id = "T", resolved = false, outdated = true, comments = { { author = "pat", body = "" } } }, -- the code moved on under it
+          { id = "T", resolved = false, outdated = true, comments = { { author = "pat", body = "" } } },
           { id = "T", resolved = true, outdated = true, comments = { { author = "pat", body = "" } } },
         },
       }),

@@ -656,9 +656,7 @@ function M.below(pr, ctx)
   return out
 end
 
---- What a resolver could fix on one of my PRs, `target` as the resolver is
---- given it, the PR-wide issues first: a restack, a conflict, then each check
---- that failed on the head, then each thread someone else has the last word in.
+--- PR-wide issues first, so a restack or conflict is fixed before checks and threads on the old base.
 ---@param pr nitpick.queue.PR
 ---@param target nitpick.resolver.PR
 ---@param me string
@@ -701,8 +699,7 @@ function M.issues(pr, target, me)
   return issues
 end
 
---- Is `pr` stacked on another of my open PRs? A PR merely targeting another
---- branch (a release branch, say) has nothing below it to restack onto.
+--- A PR merely targeting another branch (a release branch, say) has nothing below it to restack onto.
 ---@param pr nitpick.queue.PR
 ---@param heads table<string, integer> head ref -> number, over my open PRs
 ---@return boolean
@@ -710,7 +707,6 @@ function M.stacked(pr, heads)
   return heads[pr.base] ~= nil
 end
 
---- One of my PRs as a resolver is given it.
 ---@param pr nitpick.queue.PR
 ---@param ctx { repo: { owner: string, name: string }, heads: table<string, integer>, dir: string } heads: head ref -> number, over my open PRs
 ---@return nitpick.resolver.PR
@@ -727,9 +723,7 @@ function M.resolver_pr(pr, ctx)
   }
 end
 
---- Hand the outbox's issues to setup's resolver, if there is one, and mark
---- each item with what became of them. A PR with a report for me goes back to
---- fix, whatever else it's waiting on.
+--- A PR with a resolver report goes to fix, whatever else it's waiting on.
 ---@param outbox nitpick.queue.Item[]
 ---@param ctx { me: string, repo: { owner: string, name: string }, heads: table<string, integer>, dir: string } dir: the main worktree root
 function M.watch_outbox(outbox, ctx)
@@ -1120,7 +1114,7 @@ local CONTEXTS = [[
   }
 ]]
 
---- The outbox's fields; thread comments' bodies only for a resolver, the rest only counting who spoke.
+--- Thread comments' bodies only for a resolver: without one the outbox only counts who spoke.
 ---@param with_bodies boolean
 ---@return string
 function M.outbox_fields(with_bodies)
@@ -1365,13 +1359,10 @@ local function open_refs(refs)
   return out
 end
 
---- Whether a PR must be rebased, from the restacks() query's answers for it:
---- `base` its base ref with how far its head is behind it (stacked PRs
---- only), `merged` the merged PR whose head was its previous base and
---- `commits` its own commits (retargeted PRs only). Nil when it needn't be.
----@param base table? a Ref node: target { oid }, compare { behindBy }?
----@param merged table? a PullRequestConnection: nodes { commits { nodes { commit { oid } } } }
----@param pr_node table? a PullRequest node: commits { nodes { commit { oid } } }, oldest first
+--- The rebase a PR needs, from restacks()'s answers for it; nil when none.
+---@param base table? a Ref node: target { oid }, compare { behindBy }? (stacked PRs only)
+---@param merged table? a PullRequestConnection: nodes { commits { nodes { commit { oid } } } } (retargeted PRs only)
+---@param pr_node table? a PullRequest node: commits { nodes { commit { oid } } }, oldest first (retargeted PRs only)
 ---@return nitpick.queue.Restack?
 function M.restack_of(base, merged, pr_node)
   local base_oid = type(base) == "table" and type(base.target) == "table" and base.target.oid
@@ -1400,12 +1391,7 @@ function M.restack_of(base, merged, pr_node)
   return { base_oid = base_oid, old_base_oid = shared }
 end
 
---- Mark which of my PRs need rebasing onto their base (pr.restack): a stacked
---- PR whose base branch has commits its head lacks (the PR below moved on),
---- and a PR retargeted after the PR below it merged that still carries that
---- PR's commits. One request for all of them; a PR from a fork is left out,
---- its head being in another repository. A failed request finds none: it
---- mustn't cost the outbox its fetch.
+--- Set pr.restack on each of my PRs whose base moved on, in one request.
 ---@param repo { owner: string, name: string }
 ---@param prs nitpick.queue.PR[]
 ---@param heads table<string, integer> head ref -> number, over my open PRs
@@ -1417,6 +1403,7 @@ local function restacks(repo, prs, heads, default_branch)
   for i, pr in ipairs(prs) do
     local stacked = M.stacked(pr, heads)
     local retargeted = pr.retargeted_from ~= nil and pr.retargeted_from ~= default_branch
+    -- A fork's head is in another repository.
     if not pr.cross_repo and (stacked or retargeted) then
       asked[#asked + 1] = i
       vars["base_ref" .. i] = "refs/heads/" .. pr.base
@@ -1445,6 +1432,7 @@ local function restacks(repo, prs, heads, default_branch)
     table.concat(fields, "\n")
   )
   local ok, data = pcall(graphql, query, vars)
+  -- A failed restack query mustn't cost the outbox its fetch.
   if not ok then
     return
   end
@@ -1871,8 +1859,7 @@ local timer ---@type uv.uv_timer_t?
 -- Where push and watch keeps what became of each issue.
 M.WATCH_FILE = vim.fn.stdpath("state") .. "/nitpick/watch.json"
 
---- Fetch `dir`'s repo again, after any fetch in flight: a resolution changed
---- what the outbox shows, and that fetch began before it.
+--- After any fetch in flight, which began before the resolution changed the outbox.
 ---@param dir string
 local function refetch(dir)
   if M.fetching(dir) then

@@ -1,13 +1,4 @@
--- Push and watch: the issues found on my open PRs (queue.issues()), handed to
--- setup's resolver one at a time per PR, which fixes each and pushes, or
--- writes a report for whoever picks it up next. What became of each issue is
--- kept per PR on this machine, so a restart neither re-runs nor forgets one.
---
--- Each issue goes detected -> resolving -> fixed | reported | failed. An issue
--- gets one automatic attempt per PR: one that comes back after it was fixed
--- (on a later head) is reported, not handed over again, so a resolver whose
--- fix doesn't hold can't loop pushing. A reported or failed issue stays so
--- until it goes away.
+-- Push and watch: my open PRs' issues handed to a resolver, one at a time per PR.
 
 local M = {}
 
@@ -25,7 +16,7 @@ local M = {}
 ---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
 ---| { kind: "thread", pr: nitpick.resolver.PR, id: string, thread_id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
 ---| { kind: "conflict", pr: nitpick.resolver.PR, id: string } id: conflict:<base tip oid>, so the base moving on is a new issue
----| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } id: restack:<base_oid>; base_oid: the base's tip to rebase onto; old_base_oid: when the PR below merged, its newest commit this PR still carries (rebase --onto base_oid old_base_oid)
+---| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } id: restack:<base_oid>; old_base_oid: for rebase --onto base_oid old_base_oid
 
 ---@alias nitpick.resolver.Resolution
 ---| { kind: "fixed", sha: string, reply: string? } pushed; reply is required for a thread
@@ -71,8 +62,7 @@ local M = {}
 
 local key_of, repo_prefix, settle_on_github, came_back -- defined below their callers
 
---- A watcher over the outbox: observe() each fetch's issues, marks() what
---- became of them. `on_change(dir)` is called whenever a resolution lands.
+--- `on_change(dir)` is called whenever a resolution lands.
 ---@param deps { resolver: nitpick.resolver.Resolver, store: nitpick.watch.Store, github: nitpick.watch.GitHub, on_change: fun(dir: string) }
 ---@return nitpick.watch.Watcher
 function M.new(deps)
@@ -136,6 +126,7 @@ function M.new(deps)
     rec.attempted[issue.id] = true
     rec.issues[issue.id] = { state = "resolving", head_oid = issue.pr.head_oid }
     deps.store.save(all)
+    -- A resolver that answers twice, or answers then raises, settles once.
     local called = false
     local ok, err = pcall(resolver, issue, function(resolution)
       if not called then
@@ -149,8 +140,7 @@ function M.new(deps)
     end
   end
 
-  --- Hand the PR's next waiting issue to the resolver, unless one is running
-  --- or a pushed fix hasn't been fetched yet (its issues are of the old head).
+  --- A pushed fix holds the queue until it's fetched: until then the issues are the old head's.
   ---@param key string
   function start_next(key)
     if running[key] or pushed_from[key] or not latest_observed[key] or not all[key] then
@@ -182,6 +172,7 @@ function M.new(deps)
         present[issue.id] = true
         local st = rec.issues[issue.id]
         if not st then
+          -- One automatic attempt per issue, so a resolver whose fix doesn't hold can't loop pushing.
           st = rec.attempted[issue.id]
               and {
                 state = "reported",
@@ -203,7 +194,7 @@ function M.new(deps)
         end
         rec.issues[issue.id] = st
       end
-      -- What went away needs nobody; a fix stays to show it was made.
+      -- What went away needs nobody, but a running fix will still call back and a made fix stays shown.
       for id, st in pairs(rec.issues) do
         if not present[id] and st.state ~= "resolving" and st.state ~= "fixed" then
           rec.issues[id] = nil
@@ -211,7 +202,6 @@ function M.new(deps)
       end
       all[key] = rec
     end
-    -- PRs of this repo no longer open.
     local prefix = repo_prefix(repo)
     for key in pairs(all) do
       if vim.startswith(key, prefix) and not observed[key] then
@@ -254,9 +244,7 @@ function M.new(deps)
   return watcher
 end
 
---- Has an issue a fix was pushed for shown up again: on the fix itself, or on
---- a head other than the one it was fixed from? (Until GitHub has the fix, a
---- fetch can still show the issue on the old head.)
+--- Not on the head it was fixed from: until GitHub has the push, a fetch still shows that head.
 ---@param fixed { head_oid: string, sha: string }
 ---@param head string
 ---@return boolean
@@ -264,8 +252,7 @@ function came_back(fixed, head)
   return head ~= fixed.head_oid or head == fixed.sha
 end
 
---- What a resolution makes of an issue: a fixed thread is only fixed once
---- nitpick has posted the resolver's reply on it and resolved it.
+--- A fixed thread is only fixed once its reply is posted and it's resolved.
 ---@param issue nitpick.resolver.Issue
 ---@param resolution nitpick.resolver.Resolution
 ---@param github nitpick.watch.GitHub
@@ -306,7 +293,6 @@ function settle_on_github(issue, resolution, github)
   return { state = "fixed", head_oid = head, sha = resolution.sha }
 end
 
---- The key a PR's record is kept under.
 ---@param pr nitpick.resolver.PR
 ---@return string
 function key_of(pr)

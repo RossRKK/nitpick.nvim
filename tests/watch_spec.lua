@@ -32,7 +32,7 @@ local function thread(p, id)
   return { kind = "thread", pr = p, id = "thread:" .. id, thread_id = id .. "-node", comments = { { author = "pat", body = "typo" } } }
 end
 
---- An in-memory store, its saves countable.
+--- An in-memory store; kept() is its last save.
 local function memory_store(initial)
   local kept = vim.deepcopy(initial or {})
   return {
@@ -78,7 +78,6 @@ local function harness(opts)
   function h.observe(...)
     h.watcher.observe(REPO, { ... })
   end
-  --- The issue ids the resolver was handed, in order.
   function h.handed()
     return vim.tbl_map(function(c)
       return c.issue.id
@@ -219,7 +218,6 @@ describe("watch", function()
       assert.truthy(st.report:find("came back on F1 after it was fixed automatically in F1", 1, true))
     end)
 
-    -- One of each kind on `p`, by kind.
     local function one_of_each_kind(p)
       return {
         check = check(p, "lint"),
@@ -347,9 +345,9 @@ describe("watch", function()
         { pr = p, issues = { check(p, "lint"), check(p, "test") } },
         { pr = p8, issues = { check(p8, "lint") } }
       )
-      before.calls[1].done({ kind = "reported", report = "r" }) -- 7's lint; 7's test starts
+      before.calls[1].done({ kind = "reported", report = "r" }) -- PR 7's lint; PR 7's test starts
       before.calls[2].done({ kind = "fixed", sha = "F1" }) -- 8's lint
-      -- nvim exits with 7's test running.
+      -- nvim exits with PR 7's test running.
 
       local after = harness({ store = watch_store.new(path) })
       assert.same({ "check:lint=fixed" }, after.states(p8))

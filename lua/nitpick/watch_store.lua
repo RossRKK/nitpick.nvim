@@ -1,5 +1,4 @@
--- What push and watch made of each issue on my PRs, kept on this machine in a
--- JSON file so a restart neither re-runs a resolver nor forgets what it did.
+-- Push and watch's records in a JSON file, so a restart neither re-runs a resolver nor forgets what it did.
 
 local M = {}
 

@@ -1,11 +1,4 @@
--- The inbox and outbox as a read-only markdown buffer: the PRs that need my
--- review and my own PRs, each list headed with its counts by tier, then its PRs
--- by tier, most pressing first, each PR a few lines laid out the same way. Your
--- team's PRs are only counted. Redrawn whenever they change. <CR> opens a PR
--- (setup's open), gx opens it in the browser, <M-c> marks an inbox PR replied
--- to and <M-x> mutes it. With a resolver watching the outbox, each of my PRs
--- shows what became of its issues; <M-r> reads its reports and <M-a> hands
--- them to setup's hand_off.
+-- The inbox and outbox as a read-only markdown buffer.
 
 local pr_colour = require("nitpick.pr_colour")
 local queue = require("nitpick.queue")
@@ -62,8 +55,7 @@ local function no_details()
   return {}
 end
 
--- Setup's hooks: what <CR> does with a PR, the lines drawn under each PR, and
--- who a PR's reports are handed to.
+-- Setup's hooks (see M.setup).
 local open, details = default_open, no_details
 local hand_off ---@type fun(pr: nitpick.resolver.PR, reports: nitpick.resolver.Report[])?
 
@@ -272,7 +264,7 @@ function M.layout(entry, now, details_of)
   return { lines = lines, highlights = highlights, rows = rows }
 end
 
---- What push and watch made of a PR's issues, counted by ISSUE_COUNTS; none without any.
+--- None for a PR nothing was found on.
 ---@param watched nitpick.queue.Watched?
 ---@return nitpick.Chunk[]
 function M.issue_counts(watched)
@@ -304,7 +296,6 @@ function M.reports(watched)
   return out
 end
 
---- What one issue is, in a few words.
 ---@param mark nitpick.watch.Mark
 ---@return string
 local function issue_label(mark)
@@ -356,7 +347,6 @@ function M.read_reports(row)
   vim.api.nvim_win_set_buf(0, buf)
 end
 
---- Hand the reports on the PR on `row` to setup's hand_off.
 ---@param row nitpick.QueueRow
 function M.hand_off_row(row)
   local reports = M.reports(row.watched)
