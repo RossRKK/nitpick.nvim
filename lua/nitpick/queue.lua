@@ -696,9 +696,18 @@ function M.issues(pr, target, me)
   return issues
 end
 
+--- Is `pr` stacked on another of my open PRs? A PR merely targeting another
+--- branch (a release branch, say) has nothing below it to restack onto.
+---@param pr nitpick.queue.PR
+---@param heads table<string, integer> head ref -> number, over my open PRs
+---@return boolean
+function M.stacked(pr, heads)
+  return heads[pr.base] ~= nil
+end
+
 --- One of my PRs as a resolver is given it.
 ---@param pr nitpick.queue.PR
----@param ctx { repo: { owner: string, name: string }, default_branch: string?, dir: string }
+---@param ctx { repo: { owner: string, name: string }, heads: table<string, integer>, dir: string } heads: head ref -> number, over my open PRs
 ---@return nitpick.resolver.PR
 function M.resolver_pr(pr, ctx)
   return {
@@ -708,7 +717,7 @@ function M.resolver_pr(pr, ctx)
     head_ref = pr.head,
     head_oid = pr.head_oid,
     base_ref = pr.base,
-    stacked = ctx.default_branch ~= nil and pr.base ~= ctx.default_branch,
+    stacked = M.stacked(pr, ctx.heads),
     dir = ctx.dir,
   }
 end
@@ -717,7 +726,7 @@ end
 --- each item with what became of them. A PR with a report for me goes back to
 --- fix, whatever else it's waiting on.
 ---@param outbox nitpick.queue.Item[]
----@param ctx { me: string, repo: { owner: string, name: string }, default_branch: string?, dir: string } dir: the main worktree root
+---@param ctx { me: string, repo: { owner: string, name: string }, heads: table<string, integer>, dir: string } dir: the main worktree root
 function M.watch_outbox(outbox, ctx)
   if not watcher then
     return
@@ -1379,13 +1388,14 @@ end
 --- mustn't cost the outbox its fetch.
 ---@param repo { owner: string, name: string }
 ---@param prs nitpick.queue.PR[]
+---@param heads table<string, integer> head ref -> number, over my open PRs
 ---@param default_branch string?
-local function restacks(repo, prs, default_branch)
+local function restacks(repo, prs, heads, default_branch)
   local decls, fields = { "$owner: String!", "$name: String!" }, {}
   local vars = { owner = repo.owner, name = repo.name }
   local asked = {} ---@type integer[]
   for i, pr in ipairs(prs) do
-    local stacked = default_branch ~= nil and pr.base ~= default_branch
+    local stacked = M.stacked(pr, heads)
     local below = pr.retargeted_from ~= nil and pr.retargeted_from ~= default_branch
     if not pr.cross_repo and (stacked or below) then
       asked[#asked + 1] = i
@@ -1557,6 +1567,10 @@ function M.fetch(dir)
       end
     end
   end
+  local heads = {}
+  for _, pr in ipairs(my_prs) do
+    heads[pr.head] = pr.number
+  end
   local second = parallel({
     function()
       return next(bases) and codeowners(repo, sorted_keys(bases)) or {}
@@ -1570,7 +1584,7 @@ function M.fetch(dir)
     function()
       -- Only a resolver can restack a PR.
       if watcher then
-        restacks(repo, my_prs, default_branch)
+        restacks(repo, my_prs, heads, default_branch)
       end
     end,
   })
@@ -1595,10 +1609,6 @@ function M.fetch(dir)
     end
   end
 
-  local heads = {}
-  for _, pr in ipairs(my_prs) do
-    heads[pr.head] = pr.number
-  end
   local outbox = {}
   for _, pr in ipairs(my_prs) do
     outbox[#outbox + 1] = {
@@ -1617,7 +1627,7 @@ function M.fetch(dir)
     }
   end
 
-  M.watch_outbox(outbox, { me = me, repo = repo, default_branch = default_branch, dir = dir })
+  M.watch_outbox(outbox, { me = me, repo = repo, heads = heads, dir = dir })
 
   local listed = {}
   for _, list in ipairs({ inbox, outbox }) do

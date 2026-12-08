@@ -1128,8 +1128,8 @@ describe("queue.issues", function()
 end)
 
 describe("queue.resolver_pr", function()
-  it("is the PR as a resolver is given it, stacked when it targets another branch", function()
-    local ctx = { repo = { owner = "O", name = "r" }, default_branch = "main", dir = "/repo" }
+  it("is the PR as a resolver is given it, stacked when it targets another of my PRs", function()
+    local ctx = { repo = { owner = "O", name = "r" }, heads = { ["feat-1"] = 6 }, dir = "/repo" }
     local p = { number = 7, head = "feat-2", head_oid = "H1", base = "feat-1" }
     assert.same({
       owner = "O",
@@ -1142,6 +1142,7 @@ describe("queue.resolver_pr", function()
       dir = "/repo",
     }, rq.resolver_pr(p, ctx))
     assert.is_false(rq.resolver_pr(vim.tbl_extend("force", p, { base = "main" }), ctx).stacked)
+    assert.is_false(rq.resolver_pr(vim.tbl_extend("force", p, { base = "release-2" }), ctx).stacked, "a release branch has no PR below")
   end)
 end)
 
@@ -1165,7 +1166,7 @@ describe("queue.watch_outbox", function()
     vim.fn.delete(vim.fs.dirname(path), "rf")
   end)
 
-  local CTX = { me = "me", repo = { owner = "O", name = "r" }, default_branch = "main", dir = "/repo" }
+  local CTX = { me = "me", repo = { owner = "O", name = "r" }, heads = {}, dir = "/repo" }
 
   --- An outbox of PR 7 failing lint and PR 8 with a thread, PR 8 a draft.
   local function outbox()
