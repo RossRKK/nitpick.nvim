@@ -1193,7 +1193,6 @@ describe("queue.issues", function()
           kind = "comment",
           pr = target,
           id = "comment:2:T2",
-          comment_id = 2,
           subject_id = "PR_7",
           comments = { { author = "claude-bot", body = "- [ ] stale doc" }, { author = "pat", body = "+1" } },
         },
@@ -1201,7 +1200,6 @@ describe("queue.issues", function()
           kind = "comment",
           pr = target,
           id = "comment:3:T3",
-          comment_id = 3,
           subject_id = "PR_7",
           comments = { { author = "pat", body = "+1" } },
         },
@@ -1216,8 +1214,8 @@ describe("queue.issues", function()
           conversation = {
             top(2, "claude-bot", "nit"),
             top(3, "pat", "nit too"),
-            top(4, "ME", "Fixed.\n\n" .. require("nitpick.watch").answering(2)),
-            top(5, "mallory", require("nitpick.watch").answering(3)),
+            top(4, "ME", "Fixed.\n\n" .. require("nitpick.watch").answering("comment:2:T2")),
+            top(5, "mallory", require("nitpick.watch").answering("comment:3:T3")),
           },
         }),
         target,
@@ -1226,6 +1224,14 @@ describe("queue.issues", function()
       assert.same({ "comment:3:T3", "comment:5:T5" }, vim.tbl_map(function(i)
         return i.id
       end, issues))
+    end)
+
+    it("finds one again once it's edited after my answer", function()
+      local answered = { top(2, "claude-bot", "nit"), top(4, "me", require("nitpick.watch").answering("comment:2:T2")) }
+      answered[1].updated_at = "T9"
+      assert.same({ "comment:2:T9" }, vim.tbl_map(function(i)
+        return i.id
+      end, rq.issues(outbox_pr({ conversation = answered }), target, "Me")))
     end)
 
     it("skips one hidden on GitHub, or from a deleted account", function()

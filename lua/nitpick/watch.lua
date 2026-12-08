@@ -15,7 +15,7 @@ local M = {}
 ---@alias nitpick.resolver.Issue
 ---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
 ---| { kind: "thread", pr: nitpick.resolver.PR, id: string, thread_id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
----| { kind: "comment", pr: nitpick.resolver.PR, id: string, comment_id: integer, subject_id: string, comments: { author: string, body: string }[] } a top-level comment, then those after it; id: comment:<comment_id>:<updatedAt>, so an edit is a new issue; subject_id: the PR's node id, which the answer is posted on
+---| { kind: "comment", pr: nitpick.resolver.PR, id: string, subject_id: string, comments: { author: string, body: string }[] } a top-level comment, then those after it; id: comment:<databaseId>:<updatedAt>, so an edit is a new issue; subject_id: the PR's node id, which the answer is posted on
 ---| { kind: "conflict", pr: nitpick.resolver.PR, id: string } id: conflict:<base tip oid>, so the base moving on is a new issue
 ---| { kind: "restack", pr: nitpick.resolver.PR, id: string, base_oid: string, old_base_oid: string? } id: restack:<base_oid>; old_base_oid: for rebase --onto base_oid old_base_oid
 
@@ -309,21 +309,21 @@ function judged_for(issue, judged, head)
   return issue.kind == "comment" or judged.head_oid == head
 end
 
---- The line a top-level answer to comment `comment_id` ends with: top-level comments have no threads, so this is
---- what ties the answer to what it answers. Hidden when rendered.
----@param comment_id integer the comment's databaseId
+--- The line a top-level answer to comment issue `issue_id` ends with: top-level comments have no threads, so this is
+--- what ties the answer to what it answers. Naming the issue, it names the comment's edit, so a later edit isn't answered.
+---@param issue_id string
 ---@return string
-function M.answering(comment_id)
-  return ("<!-- nitpick:answers %d -->"):format(comment_id)
+function M.answering(issue_id)
+  return ("<!-- nitpick:answers %s -->"):format(issue_id)
 end
 
---- The comments a body answers, by the markers answering() puts in it.
+--- The comment issues a body answers, by the markers answering() puts in it.
 ---@param body string
----@return integer[]
+---@return string[] issue ids
 function M.answered(body)
   local out = {}
-  for id in body:gmatch("<!%-%- nitpick:answers (%d+) %-%->") do
-    out[#out + 1] = tonumber(id)
+  for id in body:gmatch("<!%-%- nitpick:answers (%S+) %-%->") do
+    out[#out + 1] = id
   end
   return out
 end
@@ -361,7 +361,7 @@ function settle_on_github(issue, resolution, github)
     return failed(("the resolver fixed a %s without a reply to post on it"):format(issue.kind))
   end
   if issue.kind == "comment" then
-    local ok, err = github.comment(issue.subject_id, resolution.reply .. "\n\n" .. M.answering(issue.comment_id))
+    local ok, err = github.comment(issue.subject_id, resolution.reply .. "\n\n" .. M.answering(issue.id))
     if not ok then
       return failed("pushed " .. resolution.sha .. ", but answering the comment failed: " .. tostring(err))
     end

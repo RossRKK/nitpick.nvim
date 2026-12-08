@@ -244,7 +244,7 @@ end
 ---@field conversation nitpick.queue.TopComment[] the outbox with a resolver only: the top-level comments
 
 ---@class nitpick.queue.TopComment a top-level comment on a PR, not on its code
----@field id integer databaseId, which an answer's marker names (watch.answering)
+---@field id integer databaseId
 ---@field updated_at string ISO time of its last edit
 ---@field author string? none once their account is deleted
 ---@field body string
@@ -727,12 +727,12 @@ function M.issues(pr, target, me)
   end
   local answered = answered_comments(pr.conversation, lower(me))
   for i, c in ipairs(pr.conversation) do
-    if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered[c.id] then
+    local id = ISSUE_ID.comment(c.id, c.updated_at)
+    if c.author and lower(c.author) ~= lower(me) and not c.hidden and not answered[id] then
       issues[#issues + 1] = {
         kind = "comment",
         pr = target,
-        id = ISSUE_ID.comment(c.id, c.updated_at),
-        comment_id = c.id,
+        id = id,
         subject_id = pr.node_id,
         -- What came after it, as it may already have been dealt with.
         comments = vim.tbl_map(said, vim.list_slice(pr.conversation, i)),
@@ -749,10 +749,10 @@ function said(c)
   return { author = c.author or "ghost", body = c.body } -- GitHub's name for a deleted account
 end
 
---- The ids of the top-level comments one of mine answers, by its marker.
+--- The comment issues one of mine answers, by its marker.
 ---@param conversation nitpick.queue.TopComment[]
 ---@param me string lowercased
----@return table<integer, true>
+---@return table<string, true> issue ids
 function answered_comments(conversation, me)
   local out = {}
   for _, c in ipairs(conversation) do
