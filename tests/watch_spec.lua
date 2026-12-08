@@ -1,0 +1,311 @@
+-- Push and watch's state per issue in nitpick/watch.lua: what reaches the
+-- resolver and when, what its answers make of an issue, the loop guard, and
+-- what survives a restart. The resolver and GitHub are stand-ins that record
+-- their calls; the resolver answers only when a test calls `done`.
+
+local assert = require("luassert")
+local watch = require("nitpick.watch")
+local watch_store = require("nitpick.watch_store")
+
+local REPO = { owner = "O", name = "r" }
+
+---@return nitpick.resolver.PR
+local function pr(number, head)
+  return {
+    owner = "O",
+    repo = "r",
+    number = number,
+    head_ref = "feat-" .. number,
+    head_oid = head or "H1",
+    base_ref = "main",
+    stacked = false,
+    dir = "/repo",
+  }
+end
+
+local function check(p, name)
+  return { kind = "check", pr = p, id = "check:" .. name, name = name }
+end
+
+local function thread(p, id)
+  return { kind = "thread", pr = p, id = "thread:" .. id, comments = { { author = "pat", body = "typo" } } }
+end
+
+--- An in-memory store, its saves countable.
+local function memory_store(initial)
+  local kept = vim.deepcopy(initial or {})
+  return {
+    load = function()
+      return vim.deepcopy(kept)
+    end,
+    save = function(all)
+      kept = vim.deepcopy(all)
+    end,
+    kept = function()
+      return kept
+    end,
+  }
+end
+
+--- A watcher over stand-ins: `calls` the resolver got, `github` the calls on GitHub, `changed` the on_change dirs.
+local function harness(opts)
+  opts = opts or {}
+  local h = { calls = {}, github = {}, changed = {} }
+  h.store = opts.store or memory_store()
+  h.watcher = watch.new({
+    resolver = opts.resolver or function(issue, done)
+      h.calls[#h.calls + 1] = { issue = issue, done = done }
+    end,
+    store = h.store,
+    github = {
+      reply = function(id, body)
+        h.github[#h.github + 1] = { "reply", id, body }
+        return opts.reply_err == nil, opts.reply_err
+      end,
+      resolve_thread = function(id)
+        h.github[#h.github + 1] = { "resolve", id }
+        return opts.resolve_err == nil, opts.resolve_err
+      end,
+    },
+    on_change = function(dir)
+      h.changed[#h.changed + 1] = dir
+    end,
+  })
+  function h.observe(...)
+    h.watcher.observe(REPO, { ... })
+  end
+  --- The issue ids the resolver was handed, in order.
+  function h.handed()
+    return vim.tbl_map(function(c)
+      return c.issue.id
+    end, h.calls)
+  end
+  --- Each issue's state on `p`, as "id=state".
+  function h.states(p)
+    return vim.tbl_map(function(m)
+      return m.id .. "=" .. m.status.state
+    end, h.watcher.marks(p))
+  end
+  return h
+end
+
+describe("watch", function()
+  it("hands a new issue to the resolver, and marks it resolving until it answers", function()
+    local h = harness()
+    local p = pr(7)
+    h.observe({ pr = p, issues = { check(p, "lint") } })
+    assert.same({ "check:lint" }, h.handed())
+    assert.same(p, h.calls[1].issue.pr)
+    assert.same({ "check:lint=resolving" }, h.states(p))
+    h.calls[1].done({ kind = "fixed", sha = "F1" })
+    assert.same({ "check:lint=fixed" }, h.states(p))
+    assert.same({ "F1" }, { h.watcher.marks(p)[1].status.sha })
+    assert.same({ "/repo" }, h.changed)
+  end)
+
+  it("keeps a report or the resolver's error", function()
+    local h = harness()
+    local p = pr(7)
+    h.observe({ pr = p, issues = { check(p, "lint") } })
+    h.calls[1].done({ kind = "reported", report = "needs a design call" })
+    local p8 = pr(8)
+    h.observe({ pr = p, issues = { check(p, "lint") } }, { pr = p8, issues = { check(p8, "test") } })
+    h.calls[2].done({ kind = "failed", error = "agent crashed" })
+    assert.same({ state = "reported", head_oid = "H1", report = "needs a design call" }, h.watcher.marks(p)[1].status)
+    assert.same({ state = "failed", head_oid = "H1", error = "agent crashed" }, h.watcher.marks(p8)[1].status)
+  end)
+
+  it("fails an issue whose resolver raises, or answers with nothing it knows", function()
+    local h = harness({
+      resolver = function(issue, done)
+        if issue.id == "check:lint" then
+          error("boom")
+        end
+        done({ kind = "fixed" }) -- no sha
+      end,
+    })
+    local p, p8 = pr(7), pr(8)
+    h.observe({ pr = p, issues = { check(p, "lint") } }, { pr = p8, issues = { check(p8, "test") } })
+    assert.equals("failed", h.watcher.marks(p)[1].status.state)
+    assert.truthy(h.watcher.marks(p)[1].status.error:find("boom", 1, true))
+    assert.equals("failed", h.watcher.marks(p8)[1].status.state)
+  end)
+
+  it("takes only the first answer", function()
+    local h = harness()
+    local p = pr(7)
+    h.observe({ pr = p, issues = { check(p, "lint") } })
+    h.calls[1].done({ kind = "reported", report = "first" })
+    h.calls[1].done({ kind = "fixed", sha = "F1" })
+    assert.equals("first", h.watcher.marks(p)[1].status.report)
+    assert.equals(1, #h.changed)
+  end)
+
+  it("runs one issue per PR at a time, queueing the rest in the order found", function()
+    local h = harness()
+    local p, p8 = pr(7), pr(8)
+    local issues = { check(p, "lint"), check(p, "test"), thread(p, "T1") }
+    h.observe({ pr = p, issues = issues }, { pr = p8, issues = { check(p8, "lint") } })
+    assert.same({ "check:lint", "check:lint" }, h.handed(), "one each for two PRs")
+    assert.same({ "check:lint=resolving", "check:test=detected", "thread:T1=detected" }, h.states(p))
+    h.observe({ pr = p, issues = issues }, { pr = p8, issues = { check(p8, "lint") } })
+    assert.equals(2, #h.calls, "a fetch while one runs starts no other")
+    h.calls[1].done({ kind = "reported", report = "r" })
+    assert.same({ "check:lint", "check:lint", "check:test" }, h.handed())
+    h.calls[3].done({ kind = "failed", error = "e" })
+    assert.same({ "check:lint", "check:lint", "check:test", "thread:T1" }, h.handed())
+  end)
+
+  it("holds the queue after a fix until a fetch shows the PR moved off the head it was fixed from", function()
+    local h = harness()
+    local p = pr(7, "H1")
+    h.observe({ pr = p, issues = { check(p, "lint"), check(p, "test") } })
+    h.calls[1].done({ kind = "fixed", sha = "F1" })
+    assert.equals(1, #h.calls, "test was seen on the head the fix replaced")
+    h.observe({ pr = p, issues = { check(p, "lint"), check(p, "test") } })
+    assert.equals(1, #h.calls, "GitHub doesn't have the fix yet")
+    local moved = pr(7, "F1")
+    h.observe({ pr = moved, issues = { check(moved, "test") } })
+    assert.same({ "check:lint", "check:test" }, h.handed())
+    assert.equals("F1", h.calls[2].issue.pr.head_oid)
+  end)
+
+  it("drops a queued issue that went away before its turn", function()
+    local h = harness()
+    local p = pr(7)
+    h.observe({ pr = p, issues = { check(p, "lint"), check(p, "test") } })
+    h.observe({ pr = p, issues = { check(p, "lint") } })
+    h.calls[1].done({ kind = "reported", report = "r" })
+    assert.same({ "check:lint" }, h.handed())
+    assert.same({ "check:lint=reported" }, h.states(p))
+  end)
+
+  describe("loop guard", function()
+    it("reports an issue that comes back after its fix, without the resolver", function()
+      local h = harness()
+      local p = pr(7, "H1")
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      h.calls[1].done({ kind = "fixed", sha = "F1" })
+      local fixed = pr(7, "F1")
+      h.observe({ pr = fixed, issues = {} })
+      assert.same({ "check:lint=fixed" }, h.states(fixed), "a fix stays shown once its issue has gone")
+      h.observe({ pr = fixed, issues = { check(fixed, "lint") } })
+      assert.equals(1, #h.calls)
+      local st = h.watcher.marks(fixed)[1].status
+      assert.equals("reported", st.state)
+      assert.truthy(st.report:find("came back on F1 after it was fixed automatically in F1", 1, true))
+    end)
+
+    it("leaves a fix alone while a fetch still shows the issue on the head it was fixed from", function()
+      local h = harness()
+      local p = pr(7, "H1")
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      h.calls[1].done({ kind = "fixed", sha = "F1" })
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      assert.same({ "check:lint=fixed" }, h.states(p))
+    end)
+
+    it("gives an issue one attempt per PR, however it ended", function()
+      local h = harness()
+      local p = pr(7, "H1")
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      h.calls[1].done({ kind = "reported", report = "r" })
+      local later = pr(7, "H2")
+      h.observe({ pr = later, issues = { check(later, "lint") } })
+      assert.equals("r", h.watcher.marks(later)[1].status.report, "a new head doesn't re-run a reported issue")
+      h.observe({ pr = later, issues = {} })
+      assert.same({}, h.states(later), "a report goes with its issue")
+      h.observe({ pr = later, issues = { check(later, "lint") } })
+      assert.equals(1, #h.calls)
+      assert.truthy(h.watcher.marks(later)[1].status.report:find("one automatic attempt", 1, true))
+    end)
+  end)
+
+  describe("a fixed thread", function()
+    local function fix_thread(opts, resolution)
+      local h = harness(opts)
+      local p = pr(7)
+      h.observe({ pr = p, issues = { thread(p, "PRRT_1") } })
+      h.calls[1].done(resolution)
+      return h, h.watcher.marks(p)[1].status
+    end
+
+    it("gets the resolver's reply posted on it, then is resolved", function()
+      local h, st = fix_thread({}, { kind = "fixed", sha = "F1", reply = "Fixed the typo." })
+      assert.same({ { "reply", "PRRT_1", "Fixed the typo." }, { "resolve", "PRRT_1" } }, h.github)
+      assert.same({ state = "fixed", head_oid = "H1", sha = "F1" }, st)
+    end)
+
+    it("fails when the reply can't be posted, leaving the thread open", function()
+      local h, st = fix_thread({ reply_err = "403" }, { kind = "fixed", sha = "F1", reply = "Fixed." })
+      assert.same({ { "reply", "PRRT_1", "Fixed." } }, h.github)
+      assert.equals("failed", st.state)
+      assert.equals("pushed F1, but replying on the thread failed: 403", st.error)
+    end)
+
+    it("fails when the thread can't be resolved", function()
+      local _, st = fix_thread({ resolve_err = "nope" }, { kind = "fixed", sha = "F1", reply = "Fixed." })
+      assert.equals("pushed F1 and replied, but resolving the thread failed: nope", st.error)
+    end)
+
+    it("fails without a reply, posting nothing", function()
+      local h, st = fix_thread({}, { kind = "fixed", sha = "F1" })
+      assert.same({}, h.github)
+      assert.equals("the resolver fixed a thread without a reply to post on it", st.error)
+    end)
+  end)
+
+  it("forgets a PR that left the outbox, and no other repo's", function()
+    local store = memory_store({ ["o/other#1"] = { attempted = {}, issues = {} } })
+    local h = harness({ store = store })
+    local p = pr(7)
+    h.observe({ pr = p, issues = { check(p, "lint") } })
+    h.calls[1].done({ kind = "reported", report = "r" })
+    h.watcher.observe(REPO, {})
+    assert.same({}, h.states(p))
+    assert.same({ "o/other#1" }, vim.tbl_keys(store.kept()))
+  end)
+
+  describe("across a restart", function()
+    local path
+
+    before_each(function()
+      path = vim.fn.tempname() .. "/watch.json"
+    end)
+
+    after_each(function()
+      vim.fn.delete(vim.fs.dirname(path), "rf")
+    end)
+
+    it("neither re-runs nor forgets what was resolved, and runs what never ran", function()
+      local before = harness({ store = watch_store.new(path) })
+      local p, p8 = pr(7), pr(8)
+      before.observe(
+        { pr = p, issues = { check(p, "lint"), check(p, "test") } },
+        { pr = p8, issues = { check(p8, "lint") } }
+      )
+      before.calls[1].done({ kind = "reported", report = "r" }) -- 7's lint; 7's test starts
+      before.calls[2].done({ kind = "fixed", sha = "F1" }) -- 8's lint
+      -- nvim exits with 7's test running.
+
+      local after = harness({ store = watch_store.new(path) })
+      assert.same({ "check:lint=fixed" }, after.states(p8))
+      after.observe(
+        { pr = p, issues = { check(p, "lint"), check(p, "test"), check(p, "new") } },
+        { pr = pr(8, "F1"), issues = {} }
+      )
+      assert.same({ "check:new" }, after.handed())
+      assert.same({ "check:lint=reported", "check:test=failed", "check:new=resolving" }, after.states(p))
+      assert.equals("nvim exited while the resolver was running", after.watcher.marks(p)[2].status.error)
+      assert.same({ "check:lint=fixed" }, after.states(pr(8, "F1")))
+    end)
+
+    it("reads an unreadable file as nothing kept", function()
+      vim.fn.mkdir(vim.fs.dirname(path), "p")
+      vim.fn.writefile({ '{ "o/r#7": { "issues": 3 }, "o/r#8": "x"' }, path)
+      assert.same({}, watch_store.new(path).load())
+      vim.fn.writefile({ '{ "o/r#7": { "issues": 3 }, "o/r#8": { "attempted": {}, "issues": {} } }' }, path)
+      assert.same({ "o/r#8" }, vim.tbl_keys(watch_store.new(path).load()))
+    end)
+  end)
+end)

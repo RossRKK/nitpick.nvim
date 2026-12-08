@@ -1,0 +1,299 @@
+-- Push and watch: the issues found on my open PRs (queue.issues()), handed to
+-- setup's resolver one at a time per PR, which fixes each and pushes, or
+-- writes a report for whoever picks it up next. What became of each issue is
+-- kept per PR on this machine, so a restart neither re-runs nor forgets one.
+--
+-- Each issue goes detected -> resolving -> fixed | reported | failed. An issue
+-- gets one automatic attempt per PR: one that comes back after it was fixed
+-- (on a later head) is reported, not handed over again, so a resolver whose
+-- fix doesn't hold can't loop pushing. A reported or failed issue stays so
+-- until it goes away.
+
+local M = {}
+
+---@class nitpick.resolver.PR
+---@field owner string
+---@field repo string
+---@field number integer
+---@field head_ref string branch name
+---@field head_oid string head commit the issue was seen on
+---@field base_ref string
+---@field stacked boolean base is not the default branch
+---@field dir string the repo's main worktree root
+
+---@alias nitpick.resolver.Issue
+---| { kind: "check", pr: nitpick.resolver.PR, id: string, name: string, url: string? }
+---| { kind: "thread", pr: nitpick.resolver.PR, id: string, path: string?, line: integer?, comments: { author: string, body: string }[] }
+---| { kind: "conflict", pr: nitpick.resolver.PR, id: string }
+
+---@alias nitpick.resolver.Resolution
+---| { kind: "fixed", sha: string, reply: string? } pushed; reply is required for a thread
+---| { kind: "reported", report: string } not trivial: a report for the next agent
+---| { kind: "failed", error: string } the resolver itself broke
+
+--- Called once per issue; calls `done` once, later, on the main loop.
+---@alias nitpick.resolver.Resolver fun(issue: nitpick.resolver.Issue, done: fun(resolution: nitpick.resolver.Resolution))
+
+---@alias nitpick.watch.Status
+---| { state: "detected", head_oid: string } waiting its turn
+---| { state: "resolving", head_oid: string }
+---| { state: "fixed", head_oid: string, sha: string } head_oid is the head it was fixed from
+---| { state: "reported", head_oid: string, report: string }
+---| { state: "failed", head_oid: string, error: string }
+
+---@class nitpick.watch.PrRecord what is kept of one PR
+---@field attempted table<string, true> the issue ids the resolver has been given
+---@field issues table<string, nitpick.watch.Status> by issue id
+
+---@class nitpick.watch.Store
+---@field load fun(): table<string, nitpick.watch.PrRecord> by watch key
+---@field save fun(all: table<string, nitpick.watch.PrRecord>)
+
+---@class nitpick.watch.GitHub the calls a fixed thread needs, run inside a coroutine
+---@field reply fun(thread_id: string, body: string): boolean, string?
+---@field resolve_thread fun(thread_id: string): boolean, string?
+
+---@class nitpick.watch.Mark one issue on a PR, as the outbox shows it
+---@field id string
+---@field status nitpick.watch.Status
+---@field issue nitpick.resolver.Issue? as last detected; none once a fixed issue has gone
+
+---@class nitpick.watch.Watcher
+---@field observe fun(repo: { owner: string, name: string }, prs: { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }[])
+---@field marks fun(pr: nitpick.resolver.PR): nitpick.watch.Mark[]
+
+local THREAD_PREFIX = "thread:"
+
+local key_of, repo_prefix, settle, came_back -- defined below their callers
+
+--- A watcher over the outbox: observe() each fetch's issues, marks() what
+--- became of them. `on_change(dir)` is called whenever a resolution lands.
+---@param deps { resolver: nitpick.resolver.Resolver, store: nitpick.watch.Store, github: nitpick.watch.GitHub, on_change: fun(dir: string) }
+---@return nitpick.watch.Watcher
+function M.new(deps)
+  local all = deps.store.load()
+  -- A run nvim exited during will never call back.
+  for _, rec in pairs(all) do
+    for id, st in pairs(rec.issues) do
+      if st.state == "resolving" then
+        rec.issues[id] = { state = "failed", head_oid = st.head_oid, error = "nvim exited while the resolver was running" }
+      end
+    end
+  end
+  deps.store.save(all)
+
+  local seen = {} ---@type table<string, { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }> latest observation
+  local running = {} ---@type table<string, true>
+  -- A PR whose fix was pushed, until a fetch shows a head other than the one it was fixed from.
+  local pushed_from = {} ---@type table<string, string>
+
+  local pump
+
+  ---@param key string
+  ---@param issue nitpick.resolver.Issue
+  ---@param resolution nitpick.resolver.Resolution
+  local function finish(key, issue, resolution)
+    coroutine.wrap(function()
+      local st = settle(issue, resolution, deps.github)
+      local rec = all[key]
+      if rec and rec.issues[issue.id] then
+        rec.issues[issue.id] = st
+        if st.state == "fixed" then
+          pushed_from[key] = st.head_oid
+        end
+        deps.store.save(all)
+      end
+      running[key] = nil
+      deps.on_change(issue.pr.dir)
+      pump(key)
+    end)()
+  end
+
+  ---@param key string
+  ---@param issue nitpick.resolver.Issue
+  local function start(key, issue)
+    local rec = all[key]
+    running[key] = true
+    rec.attempted[issue.id] = true
+    rec.issues[issue.id] = { state = "resolving", head_oid = issue.pr.head_oid }
+    deps.store.save(all)
+    local called = false
+    local ok, err = pcall(deps.resolver, issue, function(resolution)
+      if not called then
+        called = true
+        finish(key, issue, resolution)
+      end
+    end)
+    if not ok and not called then
+      called = true
+      finish(key, issue, { kind = "failed", error = "the resolver raised: " .. tostring(err) })
+    end
+  end
+
+  --- Hand the PR's next waiting issue to the resolver, unless one is running
+  --- or a pushed fix hasn't been fetched yet (its issues are of the old head).
+  ---@param key string
+  function pump(key)
+    if running[key] or pushed_from[key] or not seen[key] or not all[key] then
+      return
+    end
+    for _, issue in ipairs(seen[key].issues) do
+      local st = all[key].issues[issue.id]
+      if st and st.state == "detected" then
+        start(key, issue)
+        return
+      end
+    end
+  end
+
+  local W = {}
+
+  function W.observe(repo, prs)
+    local observed = {} ---@type table<string, true>
+    for _, it in ipairs(prs) do
+      local key, head = key_of(it.pr), it.pr.head_oid
+      observed[key] = true
+      seen[key] = it
+      if pushed_from[key] and pushed_from[key] ~= head then
+        pushed_from[key] = nil
+      end
+      local rec = all[key] or { attempted = {}, issues = {} }
+      local present = {}
+      for _, issue in ipairs(it.issues) do
+        present[issue.id] = true
+        local st = rec.issues[issue.id]
+        if not st then
+          st = rec.attempted[issue.id]
+              and {
+                state = "reported",
+                head_oid = head,
+                report = "This came back after its one automatic attempt on this PR, so it wasn't handed to the resolver again.",
+              }
+            or { state = "detected", head_oid = head }
+        elseif st.state == "detected" then
+          st.head_oid = head
+        elseif st.state == "fixed" and came_back(st, head) then
+          st = {
+            state = "reported",
+            head_oid = head,
+            report = ("This came back on %s after it was fixed automatically in %s, so it wasn't handed to the resolver again."):format(
+              head,
+              st.sha
+            ),
+          }
+        end
+        rec.issues[issue.id] = st
+      end
+      -- What went away needs nobody; a fix stays to show it was made.
+      for id, st in pairs(rec.issues) do
+        if not present[id] and st.state ~= "resolving" and st.state ~= "fixed" then
+          rec.issues[id] = nil
+        end
+      end
+      all[key] = rec
+    end
+    -- PRs of this repo no longer open.
+    local prefix = repo_prefix(repo)
+    for key in pairs(all) do
+      if vim.startswith(key, prefix) and not observed[key] then
+        all[key], seen[key], pushed_from[key] = nil, nil, nil
+      end
+    end
+    deps.store.save(all)
+    for _, it in ipairs(prs) do
+      pump(key_of(it.pr))
+    end
+  end
+
+  function W.marks(pr)
+    local key = key_of(pr)
+    local rec = all[key]
+    if not rec then
+      return {}
+    end
+    local out, listed = {}, {}
+    for _, issue in ipairs(seen[key] and seen[key].issues or {}) do
+      if rec.issues[issue.id] then
+        listed[issue.id] = true
+        out[#out + 1] = { id = issue.id, status = rec.issues[issue.id], issue = issue }
+      end
+    end
+    local gone = vim.tbl_filter(function(id)
+      return not listed[id]
+    end, vim.tbl_keys(rec.issues))
+    table.sort(gone)
+    for _, id in ipairs(gone) do
+      out[#out + 1] = { id = id, status = rec.issues[id] }
+    end
+    return out
+  end
+
+  return W
+end
+
+--- Has an issue a fix was pushed for shown up again: on the fix itself, or on
+--- a head other than the one it was fixed from? (Until GitHub has the fix, a
+--- fetch can still show the issue on the old head.)
+---@param fixed { head_oid: string, sha: string }
+---@param head string
+---@return boolean
+function came_back(fixed, head)
+  return head ~= fixed.head_oid or head == fixed.sha
+end
+
+--- What a resolution makes of an issue: a fixed thread is only fixed once
+--- nitpick has posted the resolver's reply on it and resolved it.
+---@param issue nitpick.resolver.Issue
+---@param resolution nitpick.resolver.Resolution
+---@param github nitpick.watch.GitHub
+---@return nitpick.watch.Status
+function settle(issue, resolution, github)
+  local head = issue.pr.head_oid
+  local function failed(err)
+    return { state = "failed", head_oid = head, error = err }
+  end
+  if type(resolution) ~= "table" then
+    return failed("the resolver answered with " .. vim.inspect(resolution))
+  end
+  if resolution.kind == "reported" and type(resolution.report) == "string" then
+    return { state = "reported", head_oid = head, report = resolution.report }
+  end
+  if resolution.kind == "failed" then
+    return failed(tostring(resolution.error))
+  end
+  if resolution.kind ~= "fixed" or type(resolution.sha) ~= "string" then
+    return failed("the resolver answered with " .. vim.inspect(resolution))
+  end
+  if issue.kind == "thread" then
+    if type(resolution.reply) ~= "string" or resolution.reply == "" then
+      return failed("the resolver fixed a thread without a reply to post on it")
+    end
+    local thread_id = issue.id:sub(#THREAD_PREFIX + 1)
+    local ok, err = github.reply(thread_id, resolution.reply)
+    if not ok then
+      return failed("pushed " .. resolution.sha .. ", but replying on the thread failed: " .. tostring(err))
+    end
+    ok, err = github.resolve_thread(thread_id)
+    if not ok then
+      return failed("pushed " .. resolution.sha .. " and replied, but resolving the thread failed: " .. tostring(err))
+    end
+  end
+  return { state = "fixed", head_oid = head, sha = resolution.sha }
+end
+
+--- The key a PR's record is kept under.
+---@param pr nitpick.resolver.PR
+---@return string
+function key_of(pr)
+  return repo_prefix({ owner = pr.owner, name = pr.repo }) .. pr.number
+end
+
+---@param repo { owner: string, name: string }
+---@return string
+function repo_prefix(repo)
+  return ("%s/%s#"):format(repo.owner:lower(), repo.name:lower())
+end
+
+M.THREAD_PREFIX = THREAD_PREFIX
+
+return M
