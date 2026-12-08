@@ -776,7 +776,7 @@ function M.watch_outbox(outbox, ctx)
   watcher.observe(ctx.repo, outbox_issues)
   for i, it in ipairs(outbox) do
     local marks = watcher.marks(outbox_issues[i].pr)
-    it.watched = { target = outbox_issues[i].pr, marks = marks }
+    it.watched = { target = outbox_issues[i].pr, marks = marks, held = watcher.held(outbox_issues[i].pr) }
     local no_action = {}
     for _, m in ipairs(marks) do
       if m.status.state == "no_action" then
@@ -1518,6 +1518,7 @@ end
 ---@class nitpick.queue.Watched what push and watch made of an outbox PR (watch_outbox())
 ---@field target nitpick.resolver.PR the PR as its resolver is given it
 ---@field marks nitpick.watch.Mark[]
+---@field held boolean setup's hold kept its issues from the resolver
 
 --- Full PR nodes for `numbers`, fetched in parallel batches of 10.
 ---@param repo { owner: string, name: string }
@@ -1920,9 +1921,10 @@ local function refetch(dir)
 end
 
 --- Start the background refresh.
----@param opts? { annotate: fun(dir: string, prs: nitpick.queue.PR[])?, resolver: nitpick.resolver.Resolver? }
+---@param opts? { annotate: fun(dir: string, prs: nitpick.queue.PR[])?, resolver: nitpick.resolver.Resolver?, hold: nitpick.resolver.Hold? }
 ---   annotate  adds what a caller shows of each listed PR, inside the fetch's coroutine
 ---   resolver  push and watch: given each issue found on my open PRs (see nitpick.watch)
+---   hold      true for a PR whose issues the resolver shouldn't be given for now (one open in a tab, say)
 function M.setup(opts)
   opts = opts or {}
   annotate = opts.annotate
@@ -1942,6 +1944,7 @@ function M.setup(opts)
       })
     watcher = watchers[M.WATCH_FILE]
     watcher.set_resolver(opts.resolver)
+    watcher.set_hold(opts.hold)
   end
   if timer then
     return

@@ -54,6 +54,7 @@ local function harness(opts)
   local h = { calls = {}, github = {}, changed = {} }
   h.store = opts.store or memory_store()
   h.watcher = watch.new({
+    hold = opts.hold,
     resolver = opts.resolver or function(issue, done)
       h.calls[#h.calls + 1] = { issue = issue, done = done }
     end,
@@ -286,6 +287,74 @@ describe("watch", function()
       h.observe({ pr = later, issues = { check(later, "lint") } })
       assert.equals(1, #h.calls)
       assert.truthy(h.watcher.marks(later)[1].status.report:find("one automatic attempt", 1, true))
+    end)
+  end)
+
+  describe("hold", function()
+    it("records a held PR's issues without handing them over", function()
+      local h = harness({
+        hold = function()
+          return true
+        end,
+      })
+      local p = pr(7)
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      assert.same({}, h.handed())
+      assert.same({ "check:lint=detected" }, h.states(p))
+      assert.is_true(h.watcher.held(p))
+    end)
+
+    it("hands them over at the first fetch after the hold lifts, not counting the wait as an attempt", function()
+      local holding = true
+      local h = harness({
+        hold = function()
+          return holding
+        end,
+      })
+      local p = pr(7)
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      holding = false
+      assert.same({}, h.handed(), "only a fetch starts it")
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      assert.same({ "check:lint" }, h.handed())
+      assert.is_false(h.watcher.held(p))
+      assert.same({ "check:lint=resolving" }, h.states(p))
+    end)
+
+    it("lets a running issue finish, holding the next", function()
+      local holding = false
+      local h = harness({
+        hold = function()
+          return holding
+        end,
+      })
+      local p = pr(7)
+      h.observe({ pr = p, issues = { check(p, "lint"), check(p, "test") } })
+      holding = true
+      h.observe({ pr = p, issues = { check(p, "lint"), check(p, "test") } })
+      h.calls[1].done({ kind = "reported", report = "r" })
+      assert.same({ "check:lint=reported", "check:test=detected" }, h.states(p))
+      assert.same({ "check:lint" }, h.handed())
+    end)
+
+    it("holds when the hook raises, saying so once", function()
+      local said = {}
+      local notify = vim.notify
+      vim.notify = function(msg)
+        said[#said + 1] = msg
+      end
+      local h = harness({
+        hold = function()
+          error("no tabs here", 0)
+        end,
+      })
+      local p = pr(7)
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      h.observe({ pr = p, issues = { check(p, "lint") } })
+      vim.notify = notify
+      assert.same({}, h.handed())
+      assert.is_true(h.watcher.held(p))
+      assert.same({ "nitpick: setup's hold raised, so PRs are held: no tabs here" }, said)
     end)
   end)
 

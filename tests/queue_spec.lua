@@ -1317,6 +1317,22 @@ describe("queue.watch_outbox", function()
     assert.equals(1, items[1].verdict.tier, "another PR's issue is untouched")
   end)
 
+  it("passes setup's hold on, marking a held PR, its tier unchanged", function()
+    rq.setup({
+      resolver = resolver,
+      hold = function(pr)
+        return pr.number == 7
+      end,
+    })
+    local items = outbox()
+    rq.watch_outbox(items, CTX)
+    assert.same({ { "thread:T", 8 } }, vim.tbl_map(function(c)
+      return { c.id, c.number }
+    end, calls))
+    assert.same({ true, 1 }, { items[1].watched.held, items[1].verdict.tier })
+    assert.is_false(items[2].watched.held)
+  end)
+
   it("refetches after a fetch in flight when a resolution lands, which began before it", function()
     local refreshed = {}
     rq.fetching = function()

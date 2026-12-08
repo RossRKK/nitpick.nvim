@@ -173,8 +173,14 @@ after a fix, on a later head, it is reported with a note rather than handed
 over again, and a reported issue stays so until it goes away. A restack or
 conflict against a base that has since moved is a new issue.
 
-In the queue buffer each outbox PR counts its issues as queued, resolving,
-auto-fixed, no action, reported and resolver failed, and one with a report is to fix.
+`setup({ hold = function(pr) end })`, given the same `pr` as an issue, keeps a
+PR's issues from the resolver while it returns true (a PR open in a tab, say):
+they are still found and shown, a run already going finishes, and the first
+fetch after it returns false hands them over. A hold that raises holds.
+
+In the queue buffer each outbox PR counts its issues as queued (or held),
+resolving, auto-fixed, no action, reported and resolver failed, and one with a
+report is to fix.
 `<M-r>` reads a PR's reports, resolver errors and no-action reasons in a float (`q` or `<Esc>` closes it), and `<M-a>`,
 on the PR or in that float, hands them to
 `require("nitpick.queue_buffer").setup({ hand_off = function(pr, reports) end })`,

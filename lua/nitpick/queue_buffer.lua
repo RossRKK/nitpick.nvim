@@ -38,7 +38,22 @@ local LISTS = {
 -- Each state in the colour of the outbox tier it puts the PR in.
 local TIER = queue.OUTBOX_TIER
 local ISSUE_COUNTS = {
-  { label = "queued", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "detected" },
+  {
+    label = "queued",
+    hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl,
+    state = "detected",
+    when = function(watched)
+      return not watched.held
+    end,
+  },
+  {
+    label = "held",
+    hl = queue.OUTBOX_TIERS[TIER.WAITING].hl,
+    state = "detected",
+    when = function(watched)
+      return watched.held
+    end,
+  },
   { label = "resolving", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "resolving" },
   { label = "auto-fixed", hl = queue.OUTBOX_TIERS[TIER.TO_MERGE].hl, state = "fixed" },
   { label = "no action", hl = queue.OUTBOX_TIERS[TIER.WAITING].hl, state = "no_action", text = "reason" },
@@ -273,7 +288,7 @@ function M.issue_counts(watched)
   local chunks = {}
   for _, mark in ipairs(ISSUE_COUNTS) do
     local n = #vim.tbl_filter(function(m)
-      return m.status.state == mark.state
+      return m.status.state == mark.state and (mark.when == nil or mark.when(watched))
     end, watched and watched.marks or {})
     if n > 0 then
       if #chunks > 0 then

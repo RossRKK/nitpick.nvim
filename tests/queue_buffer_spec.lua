@@ -246,6 +246,13 @@ describe("queue_buffer's push and watch", function()
     assert.same({ "Special", "Comment", "Special", "Comment", "Added", "Comment", "Comment", "Comment", "DiagnosticError", "Comment", "DiagnosticWarn" }, hls)
   end)
 
+  it("counts a held PR's waiting issues as held, not queued", function()
+    local held = vim.tbl_extend("force", WATCHED, { held = true })
+    local chunks = queue_buffer.issue_counts(held)
+    assert.same({ "1 held", "Comment" }, chunks[1])
+    assert.same({ "1 resolving", "Special" }, chunks[3])
+  end)
+
   it("adds no row for a PR nothing was found on", function()
     assert.same({}, queue_buffer.issue_counts(nil))
     assert.same({}, queue_buffer.issue_counts({ target = target, marks = {} }))

@@ -61,14 +61,37 @@ local M = {}
 ---@field observe fun(repo: { owner: string, name: string }, prs: { pr: nitpick.resolver.PR, issues: nitpick.resolver.Issue[] }[])
 ---@field marks fun(pr: nitpick.resolver.PR): nitpick.watch.Mark[]
 ---@field set_resolver fun(resolver: nitpick.resolver.Resolver) for the issues not yet handed over
+---@field set_hold fun(hold: nitpick.resolver.Hold?)
+---@field held fun(pr: nitpick.resolver.PR): boolean whether the PR's issues were held back when it last could have started one
+
+--- True while none of the PR's issues should be handed to the resolver.
+---@alias nitpick.resolver.Hold fun(pr: nitpick.resolver.PR): boolean
 
 local key_of, repo_prefix, settle_on_github, came_back -- defined below their callers
 
 --- `on_change(dir)` is called whenever a resolution lands.
----@param deps { resolver: nitpick.resolver.Resolver, store: nitpick.watch.Store, github: nitpick.watch.GitHub, on_change: fun(dir: string) }
+---@param deps { resolver: nitpick.resolver.Resolver, hold: nitpick.resolver.Hold?, store: nitpick.watch.Store, github: nitpick.watch.GitHub, on_change: fun(dir: string) }
 ---@return nitpick.watch.Watcher
 function M.new(deps)
-  local resolver = deps.resolver
+  local resolver, hold = deps.resolver, deps.hold
+  local held = {} ---@type table<string, true>
+  local said_hold_broke = false
+  ---@param pr nitpick.resolver.PR
+  local function is_held(pr)
+    if not hold then
+      return false
+    end
+    local ok, res = pcall(hold, pr)
+    if not ok then
+      -- Held, as a broken hook can't say the PR is free; once, as it runs on every fetch.
+      if not said_hold_broke then
+        said_hold_broke = true
+        vim.notify("nitpick: setup's hold raised, so PRs are held: " .. tostring(res), vim.log.levels.ERROR)
+      end
+      return true
+    end
+    return res == true
+  end
   local all = deps.store.load()
   -- A run nvim exited during will never call back.
   for _, rec in pairs(all) do
@@ -149,7 +172,11 @@ function M.new(deps)
   --- A pushed fix holds the queue until it's fetched: until then the issues are the old head's.
   ---@param key string
   function start_next(key)
-    if running[key] or pushed_from[key] or not latest_observed[key] or not all[key] then
+    if not latest_observed[key] or not all[key] then
+      return
+    end
+    held[key] = is_held(latest_observed[key].pr) or nil
+    if held[key] or running[key] or pushed_from[key] then
       return
     end
     for _, issue in ipairs(latest_observed[key].issues) do
@@ -226,6 +253,14 @@ function M.new(deps)
 
   function watcher.set_resolver(r)
     resolver = r
+  end
+
+  function watcher.set_hold(h)
+    hold = h
+  end
+
+  function watcher.held(pr)
+    return held[key_of(pr)] == true
   end
 
   function watcher.marks(pr)
