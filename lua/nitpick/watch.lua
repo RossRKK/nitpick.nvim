@@ -105,7 +105,7 @@ function M.new(deps)
         local rec = all[key]
         if rec and rec.issues[issue.id] then
           rec.issues[issue.id] = st
-          if st.state == "fixed" then
+          if st.state == "fixed" and st.sha ~= st.head_oid then
             pushed_from[key] = st.head_oid
           end
           deps.store.save(all)
@@ -283,6 +283,9 @@ function settle(issue, resolution, github)
   if issue.kind == "thread" then
     if type(resolution.reply) ~= "string" or resolution.reply == "" then
       return failed("the resolver fixed a thread without a reply to post on it")
+    end
+    if resolution.sha == head then
+      return failed("the resolver fixed a thread, but nothing was pushed")
     end
     local thread_id = issue.id:sub(#THREAD_PREFIX + 1)
     local ok, err = github.reply(thread_id, resolution.reply)
