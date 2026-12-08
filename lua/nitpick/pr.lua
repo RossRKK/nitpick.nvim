@@ -148,6 +148,18 @@ function M.write_comment(how, id, body)
   return true
 end
 
+--- Resolve the review thread with node id `id`. Must run inside a coroutine.
+---@param id string
+---@return boolean ok, string? err
+function M.resolve_thread(id)
+  local query = "mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }"
+  local obj = async.sh({ "gh", "api", "graphql", "-f", "query=" .. query, "-f", "id=" .. id })
+  if obj.code ~= 0 then
+    return false, github.error_text(obj)
+  end
+  return true
+end
+
 --- The PR `number` in the GitHub repo `root` is a checkout of. Must run inside a coroutine.
 ---@param root string
 ---@param number integer

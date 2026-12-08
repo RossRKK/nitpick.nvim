@@ -143,6 +143,40 @@ describe("pr.update", function()
   end)
 end)
 
+describe("pr.resolve_thread", function()
+  local async = require("nitpick.async")
+  local sh = async.sh
+  after_each(function()
+    async.sh = sh
+  end)
+
+  --- What pr.resolve_thread returns when gh exits with `reply`, and the command it ran.
+  local function resolve(reply)
+    local cmd, ok, err
+    async.sh = function(c)
+      cmd = c
+      return reply
+    end
+    coroutine.wrap(function()
+      ok, err = pr.resolve_thread("PRRT_1")
+    end)()
+    return ok, err, cmd
+  end
+
+  it("resolves the thread by its node id", function()
+    local ok, err, cmd = resolve({ code = 0, stdout = "{}", stderr = "" })
+    assert.same({ true, nil }, { ok, err })
+    assert.is_true(vim.tbl_contains(cmd, "id=PRRT_1"))
+    assert.is_truthy(cmd[vim.fn.index(cmd, "-f") + 2]:find("resolveReviewThread(input:{threadId:$id})", 1, true))
+  end)
+
+  it("says why GitHub refused", function()
+    local ok, err = resolve({ code = 1, stdout = "", stderr = '{"message":"Resource not accessible by integration"}' })
+    assert.is_false(ok)
+    assert.equals("Resource not accessible by integration", err)
+  end)
+end)
+
 describe("pr.parse_reviewers", function()
   --- A recorded reply's PR by its case name (tests/fixtures/reviewers.json, names changed).
   local function recorded(case)
