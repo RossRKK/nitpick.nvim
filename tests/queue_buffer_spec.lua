@@ -298,14 +298,15 @@ describe("queue_buffer's push and watch", function()
       vim.o.columns, vim.o.lines = saved_size[1], saved_size[2]
       queue.key = saved_key
       queue.cache["/repo"] = nil
-      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-        if vim.startswith(vim.api.nvim_buf_get_name(buf), "nitpick://queue") then
-          vim.api.nvim_buf_delete(buf, { force = true })
-        end
-      end
+      -- Floats first: with one current, deleting the buffer under it silently does nothing.
       for _, win in ipairs(vim.api.nvim_list_wins()) do
         if vim.api.nvim_win_get_config(win).relative ~= "" then
           vim.api.nvim_win_close(win, true)
+        end
+      end
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.startswith(vim.api.nvim_buf_get_name(buf), "nitpick://queue") then
+          vim.api.nvim_buf_delete(buf, { force = true })
         end
       end
       vim.cmd("only")
@@ -349,7 +350,6 @@ describe("queue_buffer's push and watch", function()
           }),
         },
       })
-      vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
       press_on_pr("<M-r>")
       return vim.api.nvim_get_current_win()
     end
