@@ -100,14 +100,17 @@ function M.new(deps)
   ---@param resolution nitpick.resolver.Resolution
   local function finish(key, issue, resolution)
     coroutine.wrap(function()
+      -- A push moved the head even when posting on its thread failed afterwards.
+      if type(resolution) == "table" and resolution.kind == "fixed" and type(resolution.sha) == "string"
+        and resolution.sha ~= issue.pr.head_oid
+      then
+        pushed_from[key] = issue.pr.head_oid
+      end
       local ok, err = pcall(function()
         local st = settle(issue, resolution, deps.github)
         local rec = all[key]
         if rec and rec.issues[issue.id] then
           rec.issues[issue.id] = st
-          if st.state == "fixed" and st.sha ~= st.head_oid then
-            pushed_from[key] = st.head_oid
-          end
           deps.store.save(all)
         end
       end)
