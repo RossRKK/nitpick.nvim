@@ -230,6 +230,7 @@ end
 --- The rest only for my own PRs (outbox_fields()):
 ---@field checks string? statusCheckRollup state, merge gates left out: SUCCESS | FAILURE | ERROR | PENDING | EXPECTED
 ---@field failing nitpick.queue.FailedCheck[] the failing checks, merge gates left out
+---@field pending_checks integer checks still running or expected
 ---@field threads nitpick.queue.Thread[] review threads
 ---@field mergeable string? MERGEABLE | CONFLICTING | UNKNOWN (computed lazily by GitHub)
 ---@field merge_state string? mergeStateStatus; only BEHIND is used
@@ -656,6 +657,22 @@ function M.below(pr, ctx)
   return out
 end
 
+-- Each issue's id, from what it is about: stable while it's the same issue.
+local ISSUE_ID = {
+  restack = function(base_oid)
+    return "restack:" .. base_oid
+  end,
+  conflict = function(base_oid)
+    return "conflict:" .. base_oid
+  end,
+  check = function(name)
+    return "check:" .. name
+  end,
+  thread = function(thread_id)
+    return "thread:" .. thread_id
+  end,
+}
+
 --- PR-wide issues first, so a restack or conflict is fixed before checks and threads on the old base.
 ---@param pr nitpick.queue.PR
 ---@param target nitpick.resolver.PR
@@ -667,18 +684,18 @@ function M.issues(pr, target, me)
     issues[#issues + 1] = {
       kind = "restack",
       pr = target,
-      id = "restack:" .. pr.restack.base_oid,
+      id = ISSUE_ID.restack(pr.restack.base_oid),
       base_oid = pr.restack.base_oid,
       old_base_oid = pr.restack.old_base_oid,
     }
   end
   -- Against a deleted base there is nothing to resolve: GitHub retargets the PR.
   if pr.mergeable == "CONFLICTING" and pr.base_oid then
-    issues[#issues + 1] = { kind = "conflict", pr = target, id = "conflict:" .. pr.base_oid }
+    issues[#issues + 1] = { kind = "conflict", pr = target, id = ISSUE_ID.conflict(pr.base_oid) }
   end
   for _, c in ipairs(pr.failing) do
     if CHECKS_FAILED[c.result] then
-      issues[#issues + 1] = { kind = "check", pr = target, id = "check:" .. c.name, name = c.name, url = c.url }
+      issues[#issues + 1] = { kind = "check", pr = target, id = ISSUE_ID.check(c.name), name = c.name, url = c.url }
     end
   end
   for _, t in ipairs(pr.threads) do
@@ -686,7 +703,7 @@ function M.issues(pr, target, me)
       issues[#issues + 1] = {
         kind = "thread",
         pr = target,
-        id = "thread:" .. t.id,
+        id = ISSUE_ID.thread(t.id),
         thread_id = t.id,
         path = t.path,
         line = t.line,
@@ -723,9 +740,30 @@ function M.resolver_pr(pr, ctx)
   }
 end
 
+--- `pr` without the issues a resolver judged need no action, to classify it as if they were gone.
+---@param pr nitpick.queue.PR
+---@param ids table<string, true> issue ids
+---@return nitpick.queue.PR
+function M.without(pr, ids)
+  local out = vim.tbl_extend("force", {}, pr)
+  out.failing = vim.tbl_filter(function(c)
+    return not ids[ISSUE_ID.check(c.name)]
+  end, pr.failing)
+  out.threads = vim.tbl_filter(function(t)
+    return not ids[ISSUE_ID.thread(t.id)]
+  end, pr.threads)
+  if pr.base_oid and ids[ISSUE_ID.conflict(pr.base_oid)] then
+    out.mergeable = nil
+  end
+  if CHECKS_FAILED[pr.checks or ""] and #out.failing == 0 then
+    out.checks = pr.pending_checks > 0 and "PENDING" or "SUCCESS"
+  end
+  return out
+end
+
 --- A PR with a resolver report goes to fix, whatever else it's waiting on.
 ---@param outbox nitpick.queue.Item[]
----@param ctx { me: string, repo: { owner: string, name: string }, heads: table<string, integer>, dir: string } dir: the main worktree root
+---@param ctx { me: string, repo: { owner: string, name: string }, heads: table<string, integer>, dir: string, classify: fun(pr: nitpick.queue.PR): nitpick.queue.Verdict } dir: the main worktree root
 function M.watch_outbox(outbox, ctx)
   if not watcher then
     return
@@ -739,6 +777,15 @@ function M.watch_outbox(outbox, ctx)
   for i, it in ipairs(outbox) do
     local marks = watcher.marks(outbox_issues[i].pr)
     it.watched = { target = outbox_issues[i].pr, marks = marks }
+    local no_action = {}
+    for _, m in ipairs(marks) do
+      if m.status.state == "no_action" then
+        no_action[m.id] = true
+      end
+    end
+    if next(no_action) then
+      it.verdict = ctx.classify(M.without(it.pr, no_action))
+    end
     local reported = vim.iter(marks):any(function(m)
       return m.status.state == "reported"
     end)
@@ -915,6 +962,7 @@ function M.from_node(node, reviewed_by_me, repo)
     changes = {},
     reviewed_by_me = reviewed_by_me,
     failing = {},
+    pending_checks = 0,
     threads = {},
     mergeable = str(node.mergeable),
     merge_state = str(node.mergeStateStatus),
@@ -966,7 +1014,7 @@ function M.from_node(node, reviewed_by_me, repo)
   local rollup = head and type(head.commit) == "table" and head.commit.statusCheckRollup
   if type(rollup) == "table" then
     local checks = M.checks_of(rollup)
-    pr.checks, pr.failing = checks.state, checks.failing
+    pr.checks, pr.failing, pr.pending_checks = checks.state, checks.failing, checks.pending
   end
   for _, rr in ipairs(nodes(node.reviewRequests)) do
     local who = type(rr.requestedReviewer) == "table" and rr.requestedReviewer or {}
@@ -1618,25 +1666,25 @@ function M.fetch(dir)
     end
   end
 
+  local function classify(pr)
+    return M.classify_outbox(pr, {
+      me = me,
+      my_teams = teams[lower(me)] or {},
+      exclude = exclude,
+      rules = rules_for(pr.base),
+      teams_of = teams,
+      default_branch = default_branch,
+      heads = heads,
+      repo = repo,
+      open_refs = open,
+    })
+  end
   local outbox = {}
   for _, pr in ipairs(my_prs) do
-    outbox[#outbox + 1] = {
-      pr = pr,
-      verdict = M.classify_outbox(pr, {
-        me = me,
-        my_teams = teams[lower(me)] or {},
-        exclude = exclude,
-        rules = rules_for(pr.base),
-        teams_of = teams,
-        default_branch = default_branch,
-        heads = heads,
-        repo = repo,
-        open_refs = open,
-      }),
-    }
+    outbox[#outbox + 1] = { pr = pr, verdict = classify(pr) }
   end
 
-  M.watch_outbox(outbox, { me = me, repo = repo, heads = heads, dir = dir })
+  M.watch_outbox(outbox, { me = me, repo = repo, heads = heads, dir = dir, classify = classify })
 
   local listed = {}
   for _, list in ipairs({ inbox, outbox }) do

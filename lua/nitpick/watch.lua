@@ -22,6 +22,7 @@ local M = {}
 ---| { kind: "fixed", sha: string, reply: string? } pushed; reply is required for a thread
 ---| { kind: "reported", report: string } not trivial: a report for the next agent
 ---| { kind: "failed", error: string } the resolver itself broke
+---| { kind: "no_action", reason: string } nothing to change (a faulty bot, a stale conflict): clears it for this head
 
 ---@class nitpick.resolver.Report a resolver's report on an issue it didn't fix
 ---@field issue nitpick.resolver.Issue
@@ -37,6 +38,7 @@ local M = {}
 ---| { state: "fixed", head_oid: string, sha: string } head_oid is the head it was fixed from
 ---| { state: "reported", head_oid: string, report: string }
 ---| { state: "failed", head_oid: string, error: string }
+---| { state: "no_action", head_oid: string, reason: string } holds for head_oid only
 
 ---@class nitpick.watch.PrRecord what is kept of one PR
 ---@field attempted table<string, true> the issue ids the resolver has been given
@@ -101,6 +103,10 @@ function M.new(deps)
         local rec = all[key]
         if rec and rec.issues[issue.id] then
           rec.issues[issue.id] = st
+          -- Nothing was changed, so there was nothing that could fail to hold.
+          if st.state == "no_action" then
+            rec.attempted[issue.id] = nil
+          end
           deps.store.save(all)
         end
       end)
@@ -182,6 +188,8 @@ function M.new(deps)
             or { state = "detected", head_oid = head }
         elseif st.state == "detected" then
           st.head_oid = head
+        elseif st.state == "no_action" and st.head_oid ~= head then
+          st = { state = "detected", head_oid = head }
         elseif st.state == "fixed" and came_back(st, head) then
           st = {
             state = "reported",
@@ -272,6 +280,10 @@ function settle_on_github(issue, resolution, github)
   end
   if resolution.kind == "failed" then
     return failed(tostring(resolution.error))
+  end
+  -- Not on GitHub, not even for a thread: a machine shouldn't dismiss a reviewer in public.
+  if resolution.kind == "no_action" and type(resolution.reason) == "string" then
+    return { state = "no_action", head_oid = head, reason = resolution.reason }
   end
   if resolution.kind ~= "fixed" or type(resolution.sha) ~= "string" then
     return failed("the resolver answered with " .. vim.inspect(resolution))

@@ -499,6 +499,7 @@ describe("queue.classify_outbox", function()
       changes = {},
       checks = "SUCCESS",
       failing = {},
+      pending_checks = 0,
       threads = {},
       auto_merge = false,
     }, over or {})
@@ -608,6 +609,22 @@ describe("queue.classify_outbox", function()
       { 2, "approved, checks pending, behind main" },
       { verdict({ reviews = approved, checks = "PENDING", merge_state = "BEHIND" }) }
     )
+  end)
+
+  it("leaves out what a resolver judged needs no action", function()
+    local p = pr({
+      reviews = approved,
+      checks = "FAILURE",
+      failing = { { name = "review-bot", result = "FAILURE" } },
+      mergeable = "CONFLICTING",
+      base_oid = "B1",
+      threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "pat", body = "" } } } },
+    })
+    assert.equals(1, rq.classify_outbox(p, ctx()).tier)
+    local without = rq.without(p, { ["check:review-bot"] = true, ["thread:T"] = true, ["conflict:B1"] = true })
+    assert.same({ 2, "approved" }, { rq.classify_outbox(without, ctx()).tier, rq.classify_outbox(without, ctx()).reason })
+    without = rq.without(vim.tbl_extend("force", p, { pending_checks = 1 }), { ["check:review-bot"] = true })
+    assert.equals("PENDING", without.checks, "the rest of the checks still running")
   end)
 
   it("lists everything to fix, and that trumps approval", function()
@@ -1194,7 +1211,17 @@ describe("queue.watch_outbox", function()
     vim.fn.delete(vim.fs.dirname(path), "rf")
   end)
 
-  local CTX = { me = "me", repo = { owner = "O", name = "r" }, heads = {}, dir = "/repo" }
+  local CTX = {
+    me = "me",
+    repo = { owner = "O", name = "r" },
+    heads = {},
+    dir = "/repo",
+    -- To fix while anything is failing or unanswered.
+    classify = function(pr)
+      local to_fix = #pr.failing > 0 or #pr.threads > 0
+      return { tier = to_fix and 1 or 2, reason = to_fix and "to fix" or "clear" }
+    end,
+  }
 
   --- An outbox of PR 7 failing lint and PR 8 with a thread, PR 8 a draft.
   local function outbox()
@@ -1277,6 +1304,17 @@ describe("queue.watch_outbox", function()
     assert.same({}, later, "one run per PR still holds")
     calls[1].done({ kind = "reported", report = "r" })
     assert.same({ "check:test" }, later)
+  end)
+
+  it("takes a PR whose only issue needs no action out of to fix, with nothing to hand off", function()
+    rq.setup({ resolver = resolver })
+    rq.watch_outbox(outbox(), CTX)
+    calls[2].done({ kind = "no_action", reason = "the reviewer bot is broken" })
+    local items = outbox()
+    rq.watch_outbox(items, CTX)
+    assert.same({ 2, "clear" }, { items[2].verdict.tier, items[2].verdict.reason })
+    assert.same({}, require("nitpick.queue_buffer").reports(items[2].watched))
+    assert.equals(1, items[1].verdict.tier, "another PR's issue is untouched")
   end)
 
   it("refetches after a fetch in flight when a resolution lands, which began before it", function()

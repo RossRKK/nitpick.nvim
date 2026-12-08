@@ -158,7 +158,12 @@ Each issue carries `pr` (owner, repo, number, head and base refs, the head it
 was seen on, whether it is stacked, and the repo's main worktree root).
 `done` takes `{ kind = "fixed", sha, reply? }` (a thread needs `reply`, which
 nitpick posts on it before resolving it), `{ kind = "reported", report }` or
-`{ kind = "failed", error }`, exactly once; the types are in `lua/nitpick/watch.lua`.
+`{ kind = "failed", error }` or `{ kind = "no_action", reason }`, exactly once;
+the types are in `lua/nitpick/watch.lua`. `no_action` is for an issue nothing
+should change, such as a broken review bot or a stale conflict: it stops the
+issue putting the PR in to fix, isn't reported or handed off, and holds for the
+head it was judged on; on a new head the issue goes to the resolver again, not
+counted as an attempt. A thread judged so is neither replied to nor resolved.
 
 One issue per PR runs at a time, the rest queued. Each issue goes detected,
 resolving, then fixed, reported or failed, kept in
@@ -169,8 +174,8 @@ over again, and a reported issue stays so until it goes away. A restack or
 conflict against a base that has since moved is a new issue.
 
 In the queue buffer each outbox PR counts its issues as queued, resolving,
-auto-fixed, reported and resolver failed, and one with a report is to fix.
-`<M-r>` reads a PR's reports in a float (`q` or `<Esc>` closes it), and `<M-a>`,
+auto-fixed, no action, reported and resolver failed, and one with a report is to fix.
+`<M-r>` reads a PR's reports, resolver errors and no-action reasons in a float (`q` or `<Esc>` closes it), and `<M-a>`,
 on the PR or in that float, hands them to
 `require("nitpick.queue_buffer").setup({ hand_off = function(pr, reports) end })`,
 each report `{ issue, report }`, to start an agent on them.

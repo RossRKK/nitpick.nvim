@@ -211,6 +211,7 @@ describe("queue_buffer's push and watch", function()
     return { id = id, status = status, issue = issue }
   end
   local lint = { kind = "check", pr = target, id = "check:lint", name = "lint" }
+  local bot = { kind = "check", pr = target, id = "check:bot", name = "bot" }
   local thread_issue = { kind = "thread", pr = target, id = "thread:T", path = "a.lua", line = 3, comments = {} }
   local restack = { kind = "restack", pr = target, id = "restack", base_oid = "B" }
   local WATCHED = {
@@ -221,6 +222,7 @@ describe("queue_buffer's push and watch", function()
       watch_mark("thread:T", { state = "failed", head_oid = "H", error = "agent crashed" }, thread_issue),
       watch_mark("conflict", { state = "detected", head_oid = "H" }, { kind = "conflict", pr = target, id = "conflict" }),
       watch_mark("check:old", { state = "fixed", head_oid = "G", sha = "F" }),
+      watch_mark("check:bot", { state = "no_action", head_oid = "H", reason = "The review bot is down." }, bot),
     },
   }
   local entry = vim.tbl_extend("force", ENTRY, {
@@ -230,7 +232,7 @@ describe("queue_buffer's push and watch", function()
   it("counts what became of a PR's issues on a row under its reason", function()
     local layout = queue_buffer.layout(entry, 0, size)
     local at = vim.fn.index(layout.lines, "### #12 PR 12") + 1
-    assert.same({ "r12", "1 queued \u{b7} 1 resolving \u{b7} 1 auto-fixed \u{b7} 1 reported \u{b7} 1 resolver failed", "+12" }, {
+    assert.same({ "r12", "1 queued \u{b7} 1 resolving \u{b7} 1 auto-fixed \u{b7} 1 no action \u{b7} 1 reported \u{b7} 1 resolver failed", "+12" }, {
       layout.lines[at + 1],
       layout.lines[at + 2],
       layout.lines[at + 3],
@@ -241,7 +243,7 @@ describe("queue_buffer's push and watch", function()
     end, vim.tbl_filter(function(h)
       return h[1] == at + 2
     end, layout.highlights))
-    assert.same({ "Special", "Comment", "Special", "Comment", "Added", "Comment", "DiagnosticError", "Comment", "DiagnosticWarn" }, hls)
+    assert.same({ "Special", "Comment", "Special", "Comment", "Added", "Comment", "Comment", "Comment", "DiagnosticError", "Comment", "DiagnosticWarn" }, hls)
   end)
 
   it("adds no row for a PR nothing was found on", function()
@@ -261,6 +263,10 @@ describe("queue_buffer's push and watch", function()
       "## thread on a.lua:3 \u{b7} resolver failed",
       "",
       "agent crashed",
+      "",
+      "## check bot \u{b7} no action",
+      "",
+      "The review bot is down.",
     }, queue_buffer.report_lines(entry.outbox[1].pr, WATCHED))
   end)
 

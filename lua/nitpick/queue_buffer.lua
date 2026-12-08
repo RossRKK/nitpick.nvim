@@ -41,8 +41,9 @@ local ISSUE_COUNTS = {
   { label = "queued", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "detected" },
   { label = "resolving", hl = queue.OUTBOX_TIERS[TIER.QUEUED].hl, state = "resolving" },
   { label = "auto-fixed", hl = queue.OUTBOX_TIERS[TIER.TO_MERGE].hl, state = "fixed" },
-  { label = "reported", hl = queue.OUTBOX_TIERS[TIER.TO_FIX].hl, state = "reported" },
-  { label = "resolver failed", hl = queue.OUTBOX_TIERS[TIER.TO_FINISH].hl, state = "failed" },
+  { label = "no action", hl = queue.OUTBOX_TIERS[TIER.WAITING].hl, state = "no_action", text = "reason" },
+  { label = "reported", hl = queue.OUTBOX_TIERS[TIER.TO_FIX].hl, state = "reported", text = "report" },
+  { label = "resolver failed", hl = queue.OUTBOX_TIERS[TIER.TO_FINISH].hl, state = "failed", text = "error" },
 }
 
 ---@type fun(pr: nitpick.queue.PR, dir: string, list: nitpick.queue.List, verdict: nitpick.queue.Verdict)
@@ -320,18 +321,18 @@ end
 function M.report_lines(pr, watched)
   local lines = { ("# #%d %s"):format(pr.number, pr.title) }
   for _, m in ipairs(watched and watched.marks or {}) do
-    local text = m.status.state == "reported" and m.status.report
-      or m.status.state == "failed" and m.status.error
-    if text then
-      local state = m.status.state == "reported" and "reported" or "resolver failed"
-      vim.list_extend(lines, { "", ("## %s \u{b7} %s"):format(issue_label(m), state), "" })
-      vim.list_extend(lines, vim.split(text, "\n", { plain = true }))
+    local count = vim.iter(ISSUE_COUNTS):find(function(c)
+      return c.state == m.status.state
+    end)
+    if count.text then
+      vim.list_extend(lines, { "", ("## %s \u{b7} %s"):format(issue_label(m), count.label), "" })
+      vim.list_extend(lines, vim.split(m.status[count.text], "\n", { plain = true }))
     end
   end
   return lines
 end
 
---- Open the reports and resolver errors on the PR on `row` in a float over the editor.
+--- Open the reports, resolver errors and no-action reasons on the PR on `row` in a float over the editor.
 ---@param row nitpick.QueueRow
 function M.read_reports(row)
   local lines = M.report_lines(row.pr, row.watched)
