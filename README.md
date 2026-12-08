@@ -107,12 +107,12 @@ the same `:w`. `<leader>ra` on a thread replies (in the thread for one on the
 code, else as a comment on the PR to its author), `<leader>rc` comments on the
 PR, both in the compose box.
 
-## Review queue
+## Inbox and outbox
 
 `require("nitpick.queue")` lists a repo's open PRs that actually need your
-review, worked out from the PR's files, `CODEOWNERS` and the approvals so far
+review (the inbox), worked out from the PR's files, `CODEOWNERS` and the approvals so far
 rather than GitHub's review requests, and your own open PRs by what they are
-waiting on. Back-to-you PRs come first. A PR you only commented on waits at
+waiting on (the outbox). Back-to-you PRs come first. A PR you only commented on waits at
 the bottom until its author pushes, replies or asks for you by name again
 (Gerrit's attention set). `setup({ annotate })` starts a background refresh
 every five minutes for every tab's repo; `annotate(dir, prs)`, if given, adds
@@ -123,18 +123,18 @@ fires when the counts change. A team listed in the repo's
 requested by name.
 
 `mark_replied(dir, pr)` treats a PR as if you had commented at its head, so it
-waits on its author. `mute(dir, pr)` drops it from the queue until you are
+waits on its author. `mute(dir, pr)` drops it from the inbox until you are
 next asked for by name. Both are kept on this machine, in
 `stdpath("state")/nitpick/queue_marks.json`.
 
 `require("nitpick.queue_buffer").buffer(dir)` gives a read-only markdown buffer
-of the repo's queue, `nitpick://queue<repo root>`: a `#` heading per list with
+of the repo's inbox and outbox, `nitpick://queue<repo root>`: a `#` heading per list with
 its counts by tier, a `##` per tier, and a `###` per PR (its number and title)
 with its author and reason under it. Your team's PRs are only counted, so what
 is on you stays near the top. It is redrawn as the queue changes and never
 wraps. `<CR>` on any of a PR's lines hands it to `setup({ open })` (default:
 open it in the browser), `gx` opens it in the browser, and `<M-c>`/`<M-x>` mark
-Each PR's number is drawn bold white on one of 16 colours picked by a hash of it, here and in the PR buffer's stack, where it is a pill between Nerd Font half-circle caps (`require("nitpick.pr_colour").pill(number)` for your own views' virt_text, `.hl(number)` for text; `NitpickPrBanner1`..`16` and their caps `NitpickPrCap1`..`16`: Claude Code's session colours and Tailwind's 600 shades between them; set your own groups to change them), so neighbouring PRs stand apart. one of the review queue's PRs as replied or mute it. `setup({ details })` adds
+Each PR's number is drawn bold white on one of 16 colours picked by a hash of it, here and in the PR buffer's stack, where it is a pill between Nerd Font half-circle caps (`require("nitpick.pr_colour").pill(number)` for your own views' virt_text, `.hl(number)` for text; `NitpickPrBanner1`..`16` and their caps `NitpickPrCap1`..`16`: Claude Code's session colours and Tailwind's 600 shades between them; set your own groups to change them), so neighbouring PRs stand apart. one of the inbox's PRs as replied or mute it. `setup({ details })` adds
 your own lines under each PR, such as its diff size. `attach(buf, dir)` makes
 any buffer show the queue, and `detach(buf)` hands it back.
 
@@ -155,7 +155,7 @@ nix develop -c make test   # or: nix flake check
 
 Headless plenary/busted, with nvim, plenary, git and jj from the flake; covers the tree-decorator set (which paths light up once
 comments and drafts are folded together), the line remap across edits,
-comment navigation, the review queue's CODEOWNERS matching and tiers, and the PR buffer: GitHub's reply read from recorded
+comment navigation, the inbox's CODEOWNERS matching and tiers, and the PR buffer: GitHub's reply read from recorded
 fixtures (`tests/fixtures`), its header, and saving through a stand-in client.
 
 [neo-tree]: https://github.com/nvim-neo-tree/neo-tree.nvim

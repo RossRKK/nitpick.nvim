@@ -1,4 +1,4 @@
--- The review queue's per-PR marks on this machine, kept in a JSON file.
+-- The inbox's per-PR marks on this machine, kept in a JSON file.
 
 local assert = require("luassert")
 local queue_marks = require("nitpick.queue_marks")

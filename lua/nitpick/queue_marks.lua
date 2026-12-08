@@ -1,4 +1,4 @@
--- The review queue's marks per PR, kept on this machine: a PR marked as
+-- The inbox's marks per PR, kept on this machine: a PR marked as
 -- replied to without a comment, and a muted PR. GitHub has nowhere to keep
 -- either (a PR you were never subscribed to looks the same as one you
 -- unsubscribed from), so they live in a JSON file.

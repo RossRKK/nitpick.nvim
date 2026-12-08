@@ -1,4 +1,4 @@
--- The review queue as a markdown buffer: laid out from a queue cache entry,
+-- The inbox and outbox as a markdown buffer: laid out from a queue cache entry,
 -- its keys handing the PR under the cursor to setup's hooks and the queue's marks.
 
 local assert = require("luassert")
@@ -16,8 +16,8 @@ end
 local ENTRY = {
   at = 0,
   repo = { owner = "o", name = "r" },
-  items = { item(8505, 1), item(42, 1), item(9371, 2), item(77, 3) },
-  mine = { item(12, 5, "me") },
+  inbox = { item(8505, 1), item(42, 1), item(9371, 2), item(77, 3) },
+  outbox = { item(12, 5, "me") },
 }
 
 local function size(pr)
@@ -28,7 +28,7 @@ describe("queue_buffer.layout", function()
   it("heads each list with its counts, each tier, then each PR laid out the same way", function()
     local layout = queue_buffer.layout(ENTRY, 3 * 60000, size)
     assert.same({
-      "# Review queue \u{b7} 2 back to you \u{b7} 1 needs you \u{b7} 1 your team",
+      "# Inbox \u{b7} 2 back to you \u{b7} 1 needs you \u{b7} 1 your team",
       "o/r \u{b7} fetched 3m ago",
       "",
       "## back to you",
@@ -47,7 +47,7 @@ describe("queue_buffer.layout", function()
       "@pat \u{b7} r9371",
       "+9371",
       "",
-      "# My PRs \u{b7} 1 waiting",
+      "# Outbox \u{b7} 1 waiting",
       "",
       "## waiting",
       "",
@@ -67,38 +67,38 @@ describe("queue_buffer.layout", function()
       return a[1] < b[1]
     end)
     assert.same({
-      { 6, 8505, "items" },
-      { 7, 8505, "items" },
-      { 8, 8505, "items" },
-      { 10, 42, "items" },
-      { 11, 42, "items" },
-      { 12, 42, "items" },
-      { 16, 9371, "items" },
-      { 17, 9371, "items" },
-      { 18, 9371, "items" },
-      { 24, 12, "mine" },
-      { 25, 12, "mine" },
-      { 26, 12, "mine" },
+      { 6, 8505, "inbox" },
+      { 7, 8505, "inbox" },
+      { 8, 8505, "inbox" },
+      { 10, 42, "inbox" },
+      { 11, 42, "inbox" },
+      { 12, 42, "inbox" },
+      { 16, 9371, "inbox" },
+      { 17, 9371, "inbox" },
+      { 18, 9371, "inbox" },
+      { 24, 12, "outbox" },
+      { 25, 12, "outbox" },
+      { 26, 12, "outbox" },
     }, drawn)
   end)
 
   it("says a list with only your team's PRs, or none, has nothing for you", function()
-    local layout = queue_buffer.layout({ at = 0, items = { item(77, 3) }, mine = {} }, 0, size)
+    local layout = queue_buffer.layout({ at = 0, inbox = { item(77, 3) }, outbox = {} }, 0, size)
     assert.same({
-      "# Review queue \u{b7} 1 your team",
+      "# Inbox \u{b7} 1 your team",
       "",
       "nothing needs your review",
       "",
-      "# My PRs",
+      "# Outbox",
       "",
       "you have no open PRs here",
     }, layout.lines)
   end)
 
   it("says when the fetch failed, or nothing has been fetched yet", function()
-    local layout = queue_buffer.layout({ at = 0, err = "gh logged out", items = {}, mine = {} }, 0, size)
-    assert.equals("Couldn't fetch the review queue: gh logged out", layout.lines[1])
-    assert.same({ "Fetching the review queue\u{2026}" }, queue_buffer.layout(nil, 0, size).lines)
+    local layout = queue_buffer.layout({ at = 0, err = "gh logged out", inbox = {}, outbox = {} }, 0, size)
+    assert.equals("Couldn't fetch the inbox and outbox: gh logged out", layout.lines[1])
+    assert.same({ "Fetching the inbox and outbox\u{2026}" }, queue_buffer.layout(nil, 0, size).lines)
   end)
 end)
 
@@ -168,10 +168,10 @@ describe("queue_buffer.buffer", function()
     press(buf, 1, "<CR>")
     assert.is_nil(opened)
     press(buf, 17, "<CR>")
-    assert.same({ 9371, "/repo/wt", "items", "r9371" }, opened)
+    assert.same({ 9371, "/repo/wt", "inbox", "r9371" }, opened)
   end)
 
-  it("marks and mutes the review queue's PRs, never my own", function()
+  it("marks and mutes the inbox's PRs, never the outbox's", function()
     local buf = queue_buffer.buffer("/repo/wt")
     press(buf, 6, "<M-c>")
     press(buf, 12, "<M-x>")
@@ -181,7 +181,7 @@ describe("queue_buffer.buffer", function()
 
   it("redraws when the queue changes", function()
     local buf = queue_buffer.buffer("/repo/wt")
-    queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, { items = { item(1, 2) } })
+    queue.cache["/repo"] = vim.tbl_extend("force", ENTRY, { inbox = { item(1, 2) } })
     vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
     assert.equals("### #1 PR 1", vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1])
   end)

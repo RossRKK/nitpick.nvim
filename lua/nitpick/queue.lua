@@ -1,5 +1,6 @@
--- Review queue: the open PRs in a repo that actually need MY review, and my own
--- open PRs by what they are waiting on, fetched in the background and cached.
+-- The inbox and the outbox: the open PRs in a repo that actually need MY review
+-- (the inbox), and my own open PRs by what they are waiting on (the outbox),
+-- fetched in the background and cached.
 --
 -- "Requested" is not the same as "needed". GitHub's `review-requested:@me`
 -- includes every request to every team I'm in (in a monorepo, a broad parent
@@ -7,10 +8,10 @@
 -- already satisfied the CODEOWNERS rule I'd satisfy. Conversely, submitting any
 -- review -- even a comment -- removes my request, so a PR I only commented on
 -- drops out of that search while still needing my approval. So the candidates
--- are `review-requested:@me` + `reviewed-by:@me`, and classify() decides from
+-- are `review-requested:@me` + `reviewed-by:@me`, and classify_inbox() decides from
 -- the PR's files, CODEOWNERS and the approvals so far.
 --
--- Tiers, most pressing first:
+-- Inbox tiers, most pressing first:
 --   1 back to you  I requested changes (blocking) and it has new commits; or
 --                  re-requested after an approval that new commits overtook;
 --                  or I only commented, and since then the author pushed,
@@ -28,8 +29,8 @@
 -- is public): `git config --add reviewqueue.excludeTeam org/team`. An excluded
 -- team only counts when I'm requested by name.
 --
--- The same fetch also lists MY open PRs, the other way round:
--- what's waiting on me to move them along (classify_mine()).
+-- The same fetch also lists MY open PRs, the outbox, the other way round:
+-- what's waiting on me to move them along (classify_outbox()).
 --   1 to fix       checks failing, changes requested, review threads someone
 --                  else has the last word in, conflicts, or kicked out of the
 --                  merge queue
@@ -220,7 +221,7 @@ end
 ---@field changes { path: string, additions: integer, deletions: integer }[]
 ---@field size any? set by setup()'s annotate, for the PRs that make the list
 ---@field reviewed_by_me boolean? found via `reviewed-by:@me`
---- The rest only for my own PRs (MINE_FIELDS):
+--- The rest only for my own PRs (OUTBOX_FIELDS):
 ---@field checks string? statusCheckRollup state, merge gates left out: SUCCESS | FAILURE | ERROR | PENDING | EXPECTED
 ---@field failing string[] names of the failing checks, merge gates left out
 ---@field threads { resolved: boolean, outdated: boolean, last: string? }[] review threads, with who spoke last
@@ -238,16 +239,16 @@ end
 ---@field teams_of table<string, table<string, true>> login -> its team slugs
 
 ---@class nitpick.queue.Verdict
----@field tier integer 1-4 for review, 1-5 for mine
+---@field tier integer 1-4 for the inbox, 1-5 for the outbox
 ---@field reason string
 ---@field notes string[]? extra preview lines
----@field review boolean? mine: open it in review mode (there are threads to answer or resolve)
+---@field review boolean? outbox: open it in review mode (there are threads to answer or resolve)
 
 local lower = string.lower
 
 -- Review tiers, most pressing first: keeping a conversation moving beats starting one.
 local BACK_TO_YOU, NEEDS_YOU, YOUR_TEAM, WAITING = 1, 2, 3, 4
-M.TIER = { BACK_TO_YOU = BACK_TO_YOU, NEEDS_YOU = NEEDS_YOU, YOUR_TEAM = YOUR_TEAM, WAITING = WAITING }
+M.INBOX_TIER = { BACK_TO_YOU = BACK_TO_YOU, NEEDS_YOU = NEEDS_YOU, YOUR_TEAM = YOUR_TEAM, WAITING = WAITING }
 
 local whose_turn -- defined below its caller
 
@@ -275,7 +276,7 @@ end
 ---@param pr nitpick.queue.PR
 ---@param ctx nitpick.queue.Ctx
 ---@return nitpick.queue.Verdict?
-function M.classify(pr, ctx)
+function M.classify_inbox(pr, ctx)
   local me = lower(ctx.me)
   if lower(pr.author) == me or pr.draft then
     return nil
@@ -454,7 +455,7 @@ function M.awaiting_owners(pr, ctx, approvers)
   return sorted_keys(waiting)
 end
 
----@class nitpick.queue.MineCtx: nitpick.queue.Ctx
+---@class nitpick.queue.OutboxCtx: nitpick.queue.Ctx
 ---@field default_branch string?
 ---@field heads table<string, integer> head ref -> number, over my open PRs
 ---@field repo { owner: string, name: string }
@@ -463,12 +464,12 @@ end
 local CHECKS_FAILED = { FAILURE = true, ERROR = true }
 local CHECKS_PENDING = { PENDING = true, EXPECTED = true }
 
---- What's holding up one of my own PRs. Unlike classify(), never nil: every
+--- What's holding up one of my own PRs. Unlike classify_inbox(), never nil: every
 --- open PR of mine is listed somewhere.
 ---@param pr nitpick.queue.PR
----@param ctx nitpick.queue.MineCtx
+---@param ctx nitpick.queue.OutboxCtx
 ---@return nitpick.queue.Verdict
-function M.classify_mine(pr, ctx)
+function M.classify_outbox(pr, ctx)
   local me = lower(ctx.me)
   local approvers, blockers = {}, {} ---@type string[], string[]
   for _, r in ipairs(pr.reviews) do
@@ -589,7 +590,7 @@ end
 --- What `pr` is stacked on, as labels: the branch it targets, and the still
 --- open PRs its `Depends-On:` lines name (Mergify holds it until they merge).
 ---@param pr nitpick.queue.PR
----@param ctx nitpick.queue.MineCtx
+---@param ctx nitpick.queue.OutboxCtx
 ---@return string[]
 function M.below(pr, ctx)
   local out = {}
@@ -890,7 +891,7 @@ local function run(cmd, opts)
     vim.schedule(function()
       local ok, err = coroutine.resume(co, res)
       if not ok then
-        vim.notify("review queue: " .. tostring(err), vim.log.levels.ERROR)
+        vim.notify("nitpick.queue: " .. tostring(err), vim.log.levels.ERROR)
       end
     end)
   end)
@@ -938,7 +939,7 @@ local PR_FIELDS = [[
 -- My own PRs also need what's holding them up. The rollup state is what
 -- classifies, unless it failed: then the contexts say whether anything but a
 -- merge gate did, so details() pages past the first 100 only in that case.
-local MINE_FIELDS = [[
+local OUTBOX_FIELDS = [[
   mergeable mergeStateStatus
   autoMergeRequest { enabledAt }
   mergeQueueEntry { state position }
@@ -956,7 +957,7 @@ local CONTEXTS = [[
     ... on StatusContext { context state }
   }
 ]]
-MINE_FIELDS = MINE_FIELDS:format(CONTEXTS)
+OUTBOX_FIELDS = OUTBOX_FIELDS:format(CONTEXTS)
 
 -- Numbers only: the per-PR fields (files above all) make a search page slow,
 -- and search pages can only be walked one after another. Details are then
@@ -1017,7 +1018,7 @@ local function parallel(fns)
         vim.schedule(function()
           local rok, err = coroutine.resume(co)
           if not rok then
-            vim.notify("review queue: " .. tostring(err), vim.log.levels.ERROR)
+            vim.notify("nitpick.queue: " .. tostring(err), vim.log.levels.ERROR)
           end
         end)
       end
@@ -1072,7 +1073,7 @@ end
 --- Full PR nodes for some numbers, in one request, files fully paginated.
 ---@param repo { owner: string, name: string }
 ---@param numbers integer[]
----@param extra? string more fields (MINE_FIELDS)
+---@param extra? string more fields (OUTBOX_FIELDS)
 ---@return table[] nodes
 local function details(repo, numbers, extra)
   local fields = {}
@@ -1245,7 +1246,7 @@ end
 --- Both pickers' lists for the repo at `dir`, classified and sorted: the PRs
 --- needing my review, and my own open PRs.
 ---@param dir string
----@return nitpick.queue.Item[] items, { owner: string, name: string } repo, nitpick.queue.Item[] mine
+---@return nitpick.queue.Item[] inbox, { owner: string, name: string } repo, nitpick.queue.Item[] outbox
 function M.fetch(dir)
   local repo = repo_of(dir)
 
@@ -1294,7 +1295,7 @@ function M.fetch(dir)
       return all_details(repo, numbers)
     end,
     function()
-      return all_details(repo, authored, MINE_FIELDS)
+      return all_details(repo, authored, OUTBOX_FIELDS)
     end,
   })
   local prs, my_prs = {}, {}
@@ -1345,9 +1346,9 @@ function M.fetch(dir)
     rules[base] = rules[base] or M.parse_codeowners(owners_text[base] or "")
     return rules[base]
   end
-  local items = {}
+  local inbox = {}
   for _, pr in ipairs(prs) do
-    local verdict = M.classify(pr, {
+    local verdict = M.classify_inbox(pr, {
       me = me,
       my_teams = teams[lower(me)] or {},
       exclude = exclude,
@@ -1355,7 +1356,7 @@ function M.fetch(dir)
       teams_of = teams,
     })
     if verdict then
-      items[#items + 1] = { pr = pr, verdict = verdict }
+      inbox[#inbox + 1] = { pr = pr, verdict = verdict }
     end
   end
 
@@ -1363,11 +1364,11 @@ function M.fetch(dir)
   for _, pr in ipairs(my_prs) do
     heads[pr.head] = pr.number
   end
-  local mine = {}
+  local outbox = {}
   for _, pr in ipairs(my_prs) do
-    mine[#mine + 1] = {
+    outbox[#outbox + 1] = {
       pr = pr,
-      verdict = M.classify_mine(pr, {
+      verdict = M.classify_outbox(pr, {
         me = me,
         my_teams = teams[lower(me)] or {},
         exclude = exclude,
@@ -1382,7 +1383,7 @@ function M.fetch(dir)
   end
 
   local listed = {}
-  for _, list in ipairs({ items, mine }) do
+  for _, list in ipairs({ inbox, outbox }) do
     for _, it in ipairs(list) do
       listed[#listed + 1] = it.pr
     end
@@ -1390,31 +1391,31 @@ function M.fetch(dir)
   if annotate then
     annotate(dir, listed)
   end
-  return M.sort(items), repo, M.sort(mine)
+  return M.sort(inbox), repo, M.sort(outbox)
 end
 
-local TIERS = {
+local INBOX_TIERS = {
   [BACK_TO_YOU] = { label = "back to you", hl = "DiagnosticWarn" },
   [NEEDS_YOU] = { label = "needs you", hl = "DiagnosticError" },
   [YOUR_TEAM] = { label = "your team", hl = "Comment" },
   [WAITING] = { label = "waiting", hl = "NonText" },
 }
-local MINE_TIERS = {
+local OUTBOX_TIERS = {
   { label = "to fix", hl = "DiagnosticError" },
   { label = "to merge", hl = "Added" },
   { label = "to finish", hl = "DiagnosticWarn" },
   { label = "queued", hl = "Special" },
   { label = "waiting", hl = "Comment" },
 }
-M.TIERS, M.MINE_TIERS = TIERS, MINE_TIERS
+M.INBOX_TIERS, M.OUTBOX_TIERS = INBOX_TIERS, OUTBOX_TIERS
 
 -- ---------------------------------------------------------------------------
 -- Cache: the queue is refreshed in the background (setup()), so a picker
 -- opens at once and counts show without a fetch of their own.
 
 ---@class nitpick.queue.Entry
----@field items nitpick.queue.Item[]? PRs needing my review
----@field mine nitpick.queue.Item[]? my own open PRs
+---@field inbox nitpick.queue.Item[]? PRs needing my review
+---@field outbox nitpick.queue.Item[]? my own open PRs
 ---@field repo { owner: string, name: string }?
 ---@field err string? the last fetch failed (not a GitHub repo, gh logged out)
 ---@field at integer vim.uv.now() of the fetch
@@ -1469,13 +1470,13 @@ function M.refresh(dir, cb)
   end
   inflight[key] = { cb }
   coroutine.wrap(function()
-    local ok, items, repo, mine = pcall(M.fetch, key)
-    local entry = ok and { items = items, mine = mine, repo = repo, at = vim.uv.now() }
-      or { err = tostring(items), at = vim.uv.now() }
+    local ok, inbox, repo, outbox = pcall(M.fetch, key)
+    local entry = ok and { inbox = inbox, outbox = outbox, repo = repo, at = vim.uv.now() }
+      or { err = tostring(inbox), at = vim.uv.now() }
     -- A failed refresh keeps the last good list: a blip in the background
     -- shouldn't blank the greeter's count.
     local prev = M.cache[key]
-    if not ok and prev and prev.items then
+    if not ok and prev and prev.inbox then
       entry = vim.tbl_extend("force", prev, { err = entry.err, at = entry.at })
     end
     M.cache[key] = entry
@@ -1485,7 +1486,7 @@ function M.refresh(dir, cb)
       f(entry)
     end
     local function shown(e)
-      return e and { e.items, e.mine, e.err }
+      return e and { e.inbox, e.outbox, e.err }
     end
     if not vim.deep_equal(shown(prev), shown(entry)) then
       -- An event, not a call: whatever shows the queue builds on this module.
@@ -1503,9 +1504,9 @@ M.now = os.time
 ---@param dir string
 ---@param pr nitpick.queue.PR
 function M.mark_replied(dir, pr)
-  mark(dir, pr, function(key, items, i)
+  mark(dir, pr, function(key, inbox, i)
     M.marks.set_replied(key, pr.head_oid, M.now())
-    items[i].verdict = { tier = WAITING, reason = ("waiting on @%s"):format(lower(pr.author)) }
+    inbox[i].verdict = { tier = WAITING, reason = ("waiting on @%s"):format(lower(pr.author)) }
   end)
 end
 
@@ -1513,9 +1514,9 @@ end
 ---@param dir string
 ---@param pr nitpick.queue.PR
 function M.mute(dir, pr)
-  mark(dir, pr, function(key, items, i)
+  mark(dir, pr, function(key, inbox, i)
     M.marks.set_muted(key, M.now())
-    table.remove(items, i)
+    table.remove(inbox, i)
   end)
 end
 
@@ -1523,16 +1524,16 @@ end
 --- would classify it, so the list moves at once rather than at the next fetch.
 ---@param dir string
 ---@param pr nitpick.queue.PR
----@param change fun(key: string, items: nitpick.queue.Item[], i: integer)
+---@param change fun(key: string, inbox: nitpick.queue.Item[], i: integer)
 function mark(dir, pr, change)
   local entry = M.cache[M.key(dir) or ""]
-  if not (entry and entry.items and entry.repo) then
+  if not (entry and entry.inbox and entry.repo) then
     return
   end
-  for i, it in ipairs(entry.items) do
+  for i, it in ipairs(entry.inbox) do
     if it.pr.number == pr.number then
-      change(M.ref_key({ owner = entry.repo.owner, name = entry.repo.name, number = pr.number }), entry.items, i)
-      M.sort(entry.items)
+      change(M.ref_key({ owner = entry.repo.owner, name = entry.repo.name, number = pr.number }), entry.inbox, i)
+      M.sort(entry.inbox)
       vim.api.nvim_exec_autocmds("User", { pattern = "NitpickQueueChanged" })
       return
     end
@@ -1541,15 +1542,15 @@ end
 
 --- Items per tier, or nil when there's no list.
 ---@param entry nitpick.queue.Entry?
----@param list? "items"|"mine" default "items"
+---@param list? "inbox"|"outbox" default "inbox"
 ---@return integer[]?
 function M.counts_of(entry, list)
-  list = list or "items"
+  list = list or "inbox"
   if not (entry and entry[list]) then
     return nil
   end
   local counts = {}
-  for i = 1, #(list == "mine" and MINE_TIERS or TIERS) do
+  for i = 1, #(list == "outbox" and OUTBOX_TIERS or INBOX_TIERS) do
     counts[i] = 0
   end
   for _, it in ipairs(entry[list]) do
@@ -1562,7 +1563,7 @@ end
 --- asked about yet gets its first fetch kicked off, so a fresh tab's greeter
 --- fills in without waiting for the timer.
 ---@param dir string
----@param list? "items"|"mine"
+---@param list? "inbox"|"outbox"
 ---@return integer[]?
 function M.counts(dir, list)
   local key = M.key(dir)

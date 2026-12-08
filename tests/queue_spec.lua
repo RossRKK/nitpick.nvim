@@ -1,4 +1,4 @@
--- The "does this PR actually need me" decisions in nitpick/queue.lua:
+-- The inbox's "does this PR actually need me" decisions in nitpick/queue.lua:
 -- CODEOWNERS matching and PR classification. The GitHub side is left to the
 -- real thing; these are the parts that go wrong silently -- a PR wrongly
 -- hidden is never noticed.
@@ -92,7 +92,7 @@ describe("queue.parse_codeowners / owners", function()
   end)
 end)
 
-describe("queue.classify", function()
+describe("queue.classify_inbox", function()
   local rules = rq.parse_codeowners(table.concat({
     "*        @acme/everyone",
     "/svc/    @acme/platform",
@@ -139,12 +139,12 @@ describe("queue.classify", function()
   end
 
   local function tier(p, c)
-    local v = rq.classify(pr(p), ctx(c))
+    local v = rq.classify_inbox(pr(p), ctx(c))
     return v and v.tier
   end
 
   it("needs me when named and nobody on my team has approved", function()
-    local v = rq.classify(pr(), ctx())
+    local v = rq.classify_inbox(pr(), ctx())
     assert.equals(2, v.tier)
     assert.matches("acme/platform", v.reason)
   end)
@@ -195,7 +195,7 @@ describe("queue.classify", function()
   end)
 
   it("puts a team-only request in the team tier, saying nobody named me", function()
-    local v = rq.classify(pr({ user_requests = {} }), ctx())
+    local v = rq.classify_inbox(pr({ user_requests = {} }), ctx())
     assert.same({ 3, "acme/platform owns unapproved files; nobody named you" }, { v.tier, v.reason })
   end)
 
@@ -206,14 +206,14 @@ describe("queue.classify", function()
   end)
 
   it("keeps an excluded team's files when I'm named", function()
-    local v = rq.classify(pr({ files = { "README.md" } }), ctx())
+    local v = rq.classify_inbox(pr({ files = { "README.md" } }), ctx())
     assert.equals(2, v.tier)
     assert.matches("acme/everyone", v.reason)
   end)
 
   it("names the real team, not the excluded one, when both apply", function()
     local p = pr({ files = { "README.md", "svc/a" } })
-    local v = rq.classify(p, ctx())
+    local v = rq.classify_inbox(p, ctx())
     assert.equals("requested by name, and you own unapproved files via acme/platform", v.reason)
   end)
 
@@ -225,7 +225,7 @@ describe("queue.classify", function()
   end)
 
   it("brings back a change request that new commits overtook", function()
-    local v = rq.classify(
+    local v = rq.classify_inbox(
       pr({ reviews = { { author = "me", state = "CHANGES_REQUESTED", commit = "HEAD1" } } }),
       ctx()
     )
@@ -255,12 +255,12 @@ describe("queue.classify", function()
   end
 
   it("waits on the author after my comment on the current head", function()
-    local v = rq.classify(commented("HEAD2"), ctx())
+    local v = rq.classify_inbox(commented("HEAD2"), ctx())
     assert.same({ 4, "waiting on @someone" }, { v.tier, v.reason })
   end)
 
   it("waits on the author while my reply is the latest word", function()
-    local v = rq.classify(
+    local v = rq.classify_inbox(
       commented("HEAD2", { { author = "someone", at = 5 }, { author = "me", at = 20 } }),
       ctx()
     )
@@ -268,43 +268,43 @@ describe("queue.classify", function()
   end)
 
   it("comes back to me when the author replies after my comment", function()
-    local v = rq.classify(commented("HEAD2", { { author = "Someone", at = 11 } }), ctx())
+    local v = rq.classify_inbox(commented("HEAD2", { { author = "Someone", at = 11 } }), ctx())
     assert.same({ 1, "@someone replied" }, { v.tier, v.reason })
   end)
 
   it("comes back to me when commits land after my comment", function()
-    local v = rq.classify(commented("HEAD1"), ctx())
+    local v = rq.classify_inbox(commented("HEAD1"), ctx())
     assert.same({ 1, "new commits since you commented" }, { v.tier, v.reason })
   end)
 
   it("ignores someone other than the author replying after my comment", function()
-    assert.equals(4, rq.classify(commented("HEAD2", { { author = "pat", at = 11 } }), ctx()).tier)
+    assert.equals(4, rq.classify_inbox(commented("HEAD2", { { author = "pat", at = 11 } }), ctx()).tier)
   end)
 
   it("comes back to me when re-requested after my comment", function()
     local p = commented("HEAD2")
     p.user_requests = { "me" }
     p.requests = { { reviewer = "Me", at = 15 } }
-    local v = rq.classify(p, ctx())
+    local v = rq.classify_inbox(p, ctx())
     assert.same({ 1, "re-requested since your last word" }, { v.tier, v.reason })
   end)
 
   it("waits on the author when I'm marked as having replied without commenting", function()
-    local v = rq.classify(pr({ mark = { replied = { at = 20, commit = "HEAD2" } } }), ctx())
+    local v = rq.classify_inbox(pr({ mark = { replied = { at = 20, commit = "HEAD2" } } }), ctx())
     assert.same({ 4, "waiting on @someone" }, { v.tier, v.reason })
   end)
 
   it("doesn't take the request a reply mark answered for a re-request", function()
     local p = pr({ mark = { replied = { at = 20, commit = "HEAD2" } }, requests = { { reviewer = "me", at = 5 } } })
-    assert.equals(4, rq.classify(p, ctx()).tier)
+    assert.equals(4, rq.classify_inbox(p, ctx()).tier)
     p.requests[2] = { reviewer = "me", at = 25 }
-    assert.equals(1, rq.classify(p, ctx()).tier)
+    assert.equals(1, rq.classify_inbox(p, ctx()).tier)
   end)
 
   it("brings a reply mark back on the author's reply or new commits", function()
     local replied = { replied = { at = 20, commit = "HEAD2" } }
-    assert.equals(1, rq.classify(pr({ mark = replied, activity = { { author = "someone", at = 21 } } }), ctx()).tier)
-    assert.equals(1, rq.classify(pr({ mark = replied, head_oid = "HEAD3" }), ctx()).tier)
+    assert.equals(1, rq.classify_inbox(pr({ mark = replied, activity = { { author = "someone", at = 21 } } }), ctx()).tier)
+    assert.equals(1, rq.classify_inbox(pr({ mark = replied, head_oid = "HEAD3" }), ctx()).tier)
   end)
 
   it("hides a muted PR until I'm requested again", function()
@@ -317,11 +317,11 @@ describe("queue.classify", function()
 
   it("judges a top-level comment of mine by the author's replies alone", function()
     local p = commented(nil, { { author = "someone", at = 5 } })
-    assert.equals(4, rq.classify(p, ctx()).tier)
+    assert.equals(4, rq.classify_inbox(p, ctx()).tier)
   end)
 
   it("keeps a by-name request when I own nothing in the PR", function()
-    local v = rq.classify(pr({ files = { "web/x" } }), ctx({ exclude = {} }))
+    local v = rq.classify_inbox(pr({ files = { "web/x" } }), ctx({ exclude = {} }))
     assert.equals(2, v.tier)
     assert.equals("requested by name", v.reason)
   end)
@@ -455,13 +455,13 @@ describe("queue.sort", function()
   end)
 end)
 
-describe("queue.classify_mine", function()
+describe("queue.classify_outbox", function()
   local rules = rq.parse_codeowners(table.concat({
     "/svc/    @acme/platform",
     "/web/    @acme/frontend",
   }, "\n"))
 
-  ---@return nitpick.queue.MineCtx
+  ---@return nitpick.queue.OutboxCtx
   local function ctx(over)
     return vim.tbl_extend("force", {
       me = "Me",
@@ -507,7 +507,7 @@ describe("queue.classify_mine", function()
   local approved = { { author = "pat", state = "APPROVED" } }
 
   local function verdict(p, c)
-    local v = rq.classify_mine(pr(p), ctx(c))
+    local v = rq.classify_outbox(pr(p), ctx(c))
     return v.tier, v.reason
   end
 
@@ -611,7 +611,7 @@ describe("queue.classify_mine", function()
   end)
 
   it("lists everything to fix, and that trumps approval", function()
-    local v = rq.classify_mine(
+    local v = rq.classify_outbox(
       pr({
         reviews = { approved[1], { author = "fran", state = "CHANGES_REQUESTED" } },
         checks = "FAILURE",
@@ -636,15 +636,15 @@ describe("queue.classify_mine", function()
   end)
 
   it("only opens review mode when there are threads to answer or resolve", function()
-    assert.is_false(rq.classify_mine(pr({ checks = "ERROR" }), ctx()).review)
+    assert.is_false(rq.classify_outbox(pr({ checks = "ERROR" }), ctx()).review)
     assert.is_true(
-      rq.classify_mine(
+      rq.classify_outbox(
         pr({ threads = { { resolved = false, outdated = false, last = "pat" } } }),
         ctx()
       ).review
     )
     assert.is_true(
-      rq.classify_mine(
+      rq.classify_outbox(
         pr({ threads = { { resolved = false, outdated = false, last = "me" } } }),
         ctx()
       ).review
@@ -702,7 +702,7 @@ describe("queue.classify_mine", function()
   end)
 end)
 
-describe("queue.from_node (my PRs)", function()
+describe("queue.from_node (the outbox)", function()
   it("reads checks, threads and the merge queue", function()
     local p = rq.from_node({
       number = 7,
@@ -846,12 +846,12 @@ describe("queue.counts_of", function()
   it("counts each list by its own tiers", function()
     local entry = {
       at = 0,
-      items = { { pr = {}, verdict = { tier = 1 } } },
-      mine = { { pr = {}, verdict = { tier = 5 } }, { pr = {}, verdict = { tier = 2 } } },
+      inbox = { { pr = {}, verdict = { tier = 1 } } },
+      outbox = { { pr = {}, verdict = { tier = 5 } }, { pr = {}, verdict = { tier = 2 } } },
     }
     assert.same({ 1, 0, 0, 0 }, rq.counts_of(entry))
-    assert.same({ 0, 1, 0, 0, 1 }, rq.counts_of(entry, "mine"))
-    assert.is_nil(rq.counts_of({ at = 0 }, "mine"))
+    assert.same({ 0, 1, 0, 0, 1 }, rq.counts_of(entry, "outbox"))
+    assert.is_nil(rq.counts_of({ at = 0 }, "outbox"))
   end)
 end)
 
@@ -927,7 +927,7 @@ describe("queue.mark_replied / mute", function()
       }
     end
     rq.cache["marks-spec"] =
-      { at = 0, repo = { owner = "O", name = "r" }, items = { item(7, 1), item(8, 2) }, mine = {} }
+      { at = 0, repo = { owner = "O", name = "r" }, inbox = { item(7, 1), item(8, 2) }, outbox = {} }
     changes = 0
     listener = vim.api.nvim_create_autocmd("User", {
       pattern = "NitpickQueueChanged",
@@ -946,18 +946,18 @@ describe("queue.mark_replied / mute", function()
   local function listed()
     return vim.tbl_map(function(it)
       return { it.pr.number, it.verdict.tier, it.verdict.reason }
-    end, rq.cache["marks-spec"].items)
+    end, rq.cache["marks-spec"].inbox)
   end
 
   it("marks a PR as replied at its head, and waits on its author at once", function()
-    rq.mark_replied("/repo", rq.cache["marks-spec"].items[1].pr)
+    rq.mark_replied("/repo", rq.cache["marks-spec"].inbox[1].pr)
     assert.same({ { "replied", "o/r#7", "H7", 100 } }, recorded)
     assert.same({ { 8, 2, "r" }, { 7, 4, "waiting on @someone" } }, listed())
     assert.equals(1, changes)
   end)
 
   it("mutes a PR, dropping it at once", function()
-    rq.mute("/repo", rq.cache["marks-spec"].items[2].pr)
+    rq.mute("/repo", rq.cache["marks-spec"].inbox[2].pr)
     assert.same({ { "muted", "o/r#8", 100 } }, recorded)
     assert.same({ { 7, 1, "r" } }, listed())
     assert.equals(1, changes)

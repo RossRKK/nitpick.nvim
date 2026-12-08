@@ -1,9 +1,9 @@
--- The review queue as a read-only markdown buffer: the PRs that need my review
--- and my own PRs, each list headed with its counts by tier, then its PRs by
--- tier, most pressing first, each PR a few lines laid out the same way. Your
--- team's PRs are only counted. Redrawn whenever the queue changes. <CR> opens
--- a PR (setup's open), gx opens it in the browser, <M-c> marks it replied to
--- and <M-x> mutes it.
+-- The inbox and outbox as a read-only markdown buffer: the PRs that need my
+-- review and my own PRs, each list headed with its counts by tier, then its PRs
+-- by tier, most pressing first, each PR a few lines laid out the same way. Your
+-- team's PRs are only counted. Redrawn whenever they change. <CR> opens a PR
+-- (setup's open), gx opens it in the browser, <M-c> marks an inbox PR replied
+-- to and <M-x> mutes it.
 
 local pr_colour = require("nitpick.pr_colour")
 local queue = require("nitpick.queue")
@@ -12,7 +12,7 @@ local M = {}
 
 local URI_PREFIX = "nitpick://queue"
 
----@alias nitpick.queue.List "items"|"mine"
+---@alias nitpick.queue.List "inbox"|"outbox"
 ---@alias nitpick.Chunk { [1]: string, [2]: string? } text and its highlight group
 
 ---@class nitpick.QueueRow a row the layout drew part of a PR on
@@ -28,14 +28,14 @@ local URI_PREFIX = "nitpick://queue"
 local LISTS = {
   -- Your team's PRs only counted in the title: listed, they push what is on you down out of sight.
   {
-    list = "items",
-    title = "Review queue",
+    list = "inbox",
+    title = "Inbox",
     empty = "nothing needs your review",
-    tiers = queue.TIERS,
+    tiers = queue.INBOX_TIERS,
     by_author = true,
-    hidden = { [queue.TIER.YOUR_TEAM] = true },
+    hidden = { [queue.INBOX_TIER.YOUR_TEAM] = true },
   },
-  { list = "mine", title = "My PRs", empty = "you have no open PRs here", tiers = queue.MINE_TIERS, by_author = false, hidden = {} },
+  { list = "outbox", title = "Outbox", empty = "you have no open PRs here", tiers = queue.OUTBOX_TIERS, by_author = false, hidden = {} },
 }
 
 
@@ -123,12 +123,12 @@ function M.attach(buf, dir)
     vim.ui.open(row.pr.url)
   end, "Open the PR under the cursor in the browser")
   map("<M-c>", function(row, d)
-    if row.list == "items" then
+    if row.list == "inbox" then
       queue.mark_replied(d, row.pr)
     end
   end, "Mark the PR under the cursor as replied to (its author's turn)")
   map("<M-x>", function(row, d)
-    if row.list == "items" then
+    if row.list == "inbox" then
       queue.mute(d, row.pr)
     end
   end, "Mute the PR under the cursor until requested by name again")
@@ -197,11 +197,11 @@ function M.layout(entry, now, details_of)
   end
 
   if not entry then
-    row({ { "Fetching the review queue\u{2026}", "Comment" } })
+    row({ { "Fetching the inbox and outbox\u{2026}", "Comment" } })
     return { lines = lines, highlights = highlights, rows = rows }
   end
   if entry.err then
-    row({ { "Couldn't fetch the review queue: " .. entry.err, "DiagnosticError" } })
+    row({ { "Couldn't fetch the inbox and outbox: " .. entry.err, "DiagnosticError" } })
   end
   for _, spec in ipairs(LISTS) do
     if entry[spec.list] then
@@ -212,7 +212,7 @@ function M.layout(entry, now, details_of)
         row({})
       end
       row({ { "# " .. M.title(spec, entry) } })
-      if spec.list == "items" and entry.repo then
+      if spec.list == "inbox" and entry.repo then
         row({ { ("%s/%s \u{b7} fetched %s"):format(entry.repo.owner, entry.repo.name, M.ago(now - entry.at)), "Comment" } })
       end
       if #items == 0 then
