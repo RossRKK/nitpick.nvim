@@ -1265,8 +1265,13 @@ end)
 
 describe("queue.resolver_pr", function()
   it("is the PR as a resolver is given it, stacked when it targets another of my PRs", function()
-    local ctx = { repo = { owner = "O", name = "r" }, heads = { ["feat-1"] = 6 }, dir = "/repo" }
     local p = { number = 7, head = "feat-2", head_oid = "H1", base = "feat-1" }
+    local ctx = {
+      repo = { owner = "O", name = "r" },
+      heads = { ["feat-1"] = 6, ["feat-2"] = 7 },
+      prs = { { number = 6, head = "feat-1", base = "main" }, p },
+      dir = "/repo",
+    }
     assert.same({
       owner = "O",
       repo = "r",
@@ -1275,10 +1280,23 @@ describe("queue.resolver_pr", function()
       head_oid = "H1",
       base_ref = "feat-1",
       stacked = true,
+      stack = { "feat-2", "feat-1" },
       dir = "/repo",
     }, rq.resolver_pr(p, ctx))
     assert.is_false(rq.resolver_pr(vim.tbl_extend("force", p, { base = "main" }), ctx).stacked)
     assert.is_false(rq.resolver_pr(vim.tbl_extend("force", p, { base = "release-2" }), ctx).stacked, "a release branch has no PR below")
+  end)
+
+  it("names every branch of the PR's stack, above and below it, and no other PR's", function()
+    local prs = {
+      { number = 6, head = "feat-1", base = "main" },
+      { number = 7, head = "feat-2", base = "feat-1" },
+      { number = 10, head = "feat-3", base = "feat-2" },
+      { number = 9, head = "other", base = "main" },
+    }
+    local ctx = { repo = { owner = "O", name = "r" }, heads = {}, prs = prs, dir = "/repo" }
+    assert.same({ "feat-3", "feat-2", "feat-1" }, rq.resolver_pr(prs[2], ctx).stack)
+    assert.same({ "other" }, rq.resolver_pr(prs[4], ctx).stack, "a PR on its own is a stack of one")
   end)
 end)
 
@@ -1306,6 +1324,8 @@ describe("queue.watch_outbox", function()
     me = "me",
     repo = { owner = "O", name = "r" },
     heads = {},
+    -- outbox()'s PRs.
+    prs = { { number = 7, head = "feat-7", base = "main" }, { number = 8, head = "feat-8", base = "main" } },
     dir = "/repo",
     -- To fix while anything is failing or unanswered.
     classify = function(pr)

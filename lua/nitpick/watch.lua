@@ -10,6 +10,7 @@ local M = {}
 ---@field head_oid string head commit the issue was seen on
 ---@field base_ref string
 ---@field stacked boolean base is not the default branch
+---@field stack string[] the head branch of every one of my open PRs in its stack, its own included
 ---@field dir string the repo's main worktree root
 
 ---@alias nitpick.resolver.Issue
