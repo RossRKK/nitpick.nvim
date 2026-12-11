@@ -795,7 +795,7 @@ function M.resolver_pr(pr, ctx)
     head_oid = pr.head_oid,
     base_ref = pr.base,
     stacked = M.stacked(pr, heads),
-    stack = vim.tbl_map(function(p)
+    stack_branches = vim.tbl_map(function(p)
       return p.head
     end, stack.order(ctx.prs, pr.number).rows),
     dir = ctx.dir,

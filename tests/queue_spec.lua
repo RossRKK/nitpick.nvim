@@ -1279,7 +1279,7 @@ describe("queue.resolver_pr", function()
       head_oid = "H1",
       base_ref = "feat-1",
       stacked = true,
-      stack = { "feat-2", "feat-1" },
+      stack_branches = { "feat-2", "feat-1" },
       dir = "/repo",
     }, rq.resolver_pr(p, ctx))
     assert.is_false(rq.resolver_pr(vim.tbl_extend("force", p, { base = "main" }), ctx).stacked)
@@ -1294,8 +1294,8 @@ describe("queue.resolver_pr", function()
       { number = 9, head = "other", base = "main" },
     }
     local ctx = { repo = { owner = "O", name = "r" }, prs = prs, dir = "/repo" }
-    assert.same({ "feat-3", "feat-2", "feat-1" }, rq.resolver_pr(prs[2], ctx).stack)
-    assert.same({ "other" }, rq.resolver_pr(prs[4], ctx).stack, "a PR on its own is a stack of one")
+    assert.same({ "feat-3", "feat-2", "feat-1" }, rq.resolver_pr(prs[2], ctx).stack_branches)
+    assert.same({ "other" }, rq.resolver_pr(prs[4], ctx).stack_branches, "a PR on its own is a stack of one")
   end)
 end)
 

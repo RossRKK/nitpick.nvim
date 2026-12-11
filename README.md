@@ -156,7 +156,7 @@ finds, per PR:
 | `comment`  | `comment:<databaseId>:<updatedAt>` | a top-level comment someone else wrote, not hidden, that no comment of yours answers (`pr_node_id`, the PR's node id, and `comments`: it, then the ones after it) |
 
 Each issue carries `pr` (owner, repo, number, head and base refs, the head it
-was seen on, whether it is stacked, `stack`: the head branch of each of your
+was seen on, whether it is stacked, `stack_branches`: the head branch of each of your
 open PRs in its stack, top first, and the repo's main worktree root).
 `done` takes `{ kind = "fixed", sha, reply? }` (a thread or comment needs
 `reply`: nitpick posts it on a thread before resolving it, and on the PR for a
