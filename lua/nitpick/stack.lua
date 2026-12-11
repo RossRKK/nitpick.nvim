@@ -162,7 +162,7 @@ end
 --- The stack PR `current` is in among `prs`: every PR chained to the bottom of
 --- its base chain, top first, a fork's branches together, the newest above. A PR
 --- standing alone is a stack of one. Nil when `current` isn't among `prs`.
----@param prs nitpick.StackPr[]
+---@param prs { number: integer, head: string, base: string }[]
 ---@param current integer
 ---@return nitpick.Stack?
 function M.order(prs, current)
