@@ -780,9 +780,13 @@ function M.stacked(pr, heads)
 end
 
 ---@param pr nitpick.queue.PR
----@param ctx { repo: { owner: string, name: string }, heads: table<string, integer>, prs: nitpick.queue.PR[], dir: string } heads: head ref -> number, over my open PRs; prs: my open PRs, `pr` among them
+---@param ctx { repo: { owner: string, name: string }, prs: nitpick.queue.PR[], dir: string } prs: my open PRs, `pr` among them
 ---@return nitpick.resolver.PR
 function M.resolver_pr(pr, ctx)
+  local heads = {}
+  for _, p in ipairs(ctx.prs) do
+    heads[p.head] = p.number
+  end
   return {
     owner = ctx.repo.owner,
     repo = ctx.repo.name,
@@ -790,7 +794,7 @@ function M.resolver_pr(pr, ctx)
     head_ref = pr.head,
     head_oid = pr.head_oid,
     base_ref = pr.base,
-    stacked = M.stacked(pr, ctx.heads),
+    stacked = M.stacked(pr, heads),
     stack = vim.tbl_map(function(p)
       return p.head
     end, stack.order(ctx.prs, pr.number).rows),
@@ -821,7 +825,7 @@ end
 
 --- A PR with a resolver report goes to fix, whatever else it's waiting on.
 ---@param outbox nitpick.queue.Item[]
----@param ctx { me: string, repo: { owner: string, name: string }, heads: table<string, integer>, prs: nitpick.queue.PR[], dir: string, classify: fun(pr: nitpick.queue.PR): nitpick.queue.Verdict } dir: the main worktree root; prs: my open PRs, the outbox's among them
+---@param ctx { me: string, repo: { owner: string, name: string }, prs: nitpick.queue.PR[], dir: string, classify: fun(pr: nitpick.queue.PR): nitpick.queue.Verdict } dir: the main worktree root; prs: my open PRs, the outbox's among them
 function M.watch_outbox(outbox, ctx)
   if not watcher then
     return
@@ -1763,7 +1767,7 @@ function M.fetch(dir)
     outbox[#outbox + 1] = { pr = pr, verdict = classify(pr) }
   end
 
-  M.watch_outbox(outbox, { me = me, repo = repo, heads = heads, prs = my_prs, dir = dir, classify = classify })
+  M.watch_outbox(outbox, { me = me, repo = repo, prs = my_prs, dir = dir, classify = classify })
 
   local listed = {}
   for _, list in ipairs({ inbox, outbox }) do

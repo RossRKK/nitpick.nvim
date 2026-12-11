@@ -1268,7 +1268,6 @@ describe("queue.resolver_pr", function()
     local p = { number = 7, head = "feat-2", head_oid = "H1", base = "feat-1" }
     local ctx = {
       repo = { owner = "O", name = "r" },
-      heads = { ["feat-1"] = 6, ["feat-2"] = 7 },
       prs = { { number = 6, head = "feat-1", base = "main" }, p },
       dir = "/repo",
     }
@@ -1294,7 +1293,7 @@ describe("queue.resolver_pr", function()
       { number = 10, head = "feat-3", base = "feat-2" },
       { number = 9, head = "other", base = "main" },
     }
-    local ctx = { repo = { owner = "O", name = "r" }, heads = {}, prs = prs, dir = "/repo" }
+    local ctx = { repo = { owner = "O", name = "r" }, prs = prs, dir = "/repo" }
     assert.same({ "feat-3", "feat-2", "feat-1" }, rq.resolver_pr(prs[2], ctx).stack)
     assert.same({ "other" }, rq.resolver_pr(prs[4], ctx).stack, "a PR on its own is a stack of one")
   end)
@@ -1323,9 +1322,6 @@ describe("queue.watch_outbox", function()
   local CTX = {
     me = "me",
     repo = { owner = "O", name = "r" },
-    heads = {},
-    -- outbox()'s PRs.
-    prs = { { number = 7, head = "feat-7", base = "main" }, { number = 8, head = "feat-8", base = "main" } },
     dir = "/repo",
     -- To fix while anything is failing or unanswered.
     classify = function(pr)
@@ -1354,6 +1350,9 @@ describe("queue.watch_outbox", function()
       item(8, 3, { threads = { { id = "T", resolved = false, outdated = false, comments = { { author = "pat", body = "?" } } } } }),
     }
   end
+  CTX.prs = vim.tbl_map(function(it)
+    return it.pr
+  end, outbox())
 
   local function resolver(issue, done)
     calls[#calls + 1] = { id = issue.id, number = issue.pr.number, done = done }
